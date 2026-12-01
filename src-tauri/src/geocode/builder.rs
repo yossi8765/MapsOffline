@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
 use osmpbf::{BlobDecode, BlobReader, Element, ElementReader};
+use rstar::primitives::{GeomWithData, Rectangle};
 use rstar::{PointDistance, RTree, RTreeObject, AABB};
 use rusqlite::{params, Connection};
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
@@ -25,7 +26,8 @@ pub const SCHEMA_VERSION: &str = "3";
 /// OSM `addr:interpolation` ways (`addresses.src` = 1), the energy ministry fuel register and
 /// offline Wikipedia summaries (`wiki`, `wiki_qid`).
 /// 5 = regional councils (admin_level 8 boundary relations) as places of kind `region`.
-pub const BUILD_REV: u32 = 5;
+/// 6 = towns from municipal boundaries (admin_level 8) before the nearest town centre.
+pub const BUILD_REV: u32 = 6;
 thread_local! {
     /// cos(reference latitude) for the flat-earth distances of one build (the build runs on one
     /// thread; countries are built concurrently on different threads). Israel: cos(31.5°).
@@ -390,6 +392,37 @@ struct CouncilRaw {
     info: PoiInfo,
 }
 
+/// A municipality (city / local council): an `admin_level=8` boundary relation that is not a
+/// regional council. Points inside it belong to its town even when another town's centre is
+/// nearer ("פסגת זאב" is in ירושלים although א-ראם / ענאתא are closer than Jerusalem's centre).
+struct MuniRaw {
+    /// canonical names (`canon`) of the relation, matched against the settlement names
+    names: Vec<String>,
+    ways: Vec<i64>,
+}
+
+/// Canonical names of a municipality boundary relation, or None for any other relation
+/// (regional councils included: they hold many settlements).
+fn muni_names<'a>(tags: impl Iterator<Item = (&'a str, &'a str)>) -> Option<Vec<String>> {
+    let (mut boundary, mut level) = ("", "");
+    let mut names: Vec<&str> = Vec::new();
+    for (k, v) in tags {
+        match k {
+            "boundary" => boundary = v,
+            "admin_level" => level = v,
+            "name" | "name:he" | "name:en" | "name:ar" | "official_name" | "alt_name" => names.extend(v.split(['|', ';'])),
+            _ => {}
+        }
+    }
+    if boundary != "administrative" || level != "8" || names.iter().any(|n| n.trim_start().starts_with(COUNCIL_HE)) {
+        return None;
+    }
+    let mut out: Vec<String> = names.into_iter().map(|n| canon(n.trim())).filter(|n| !n.is_empty()).collect();
+    out.sort();
+    out.dedup();
+    (!out.is_empty()).then_some(out)
+}
+
 const COUNCIL_HE: &str = "מועצה אזורית";
 
 /// Short names of a regional-council boundary relation, or None for any other relation.
@@ -510,6 +543,7 @@ struct State {
     addr_nodes: FxHashMap<i64, u32>,
     interps: Vec<InterpRaw>,
     councils: Vec<CouncilRaw>,
+    munis: Vec<MuniRaw>,
 }
 
 impl State {
@@ -656,9 +690,62 @@ struct CityIndex {
     tree: RTree<CityPt>,
     names: Vec<String>,
     pops: Vec<i64>,
+    /// place node (lon, lat) and OSM place kind of each town
+    pos: Vec<(f64, f64)>,
+    kinds: Vec<&'static str>,
+    /// municipal boundaries by bounding box (lon/lat); data = index in `munis`
+    muni_tree: RTree<GeomWithData<Rectangle<[f64; 2]>, usize>>,
+    /// (rings, town index, bbox area) of each municipality whose town is in the index
+    munis: Vec<(Vec<Vec<[i32; 2]>>, usize, f64)>,
 }
 
 impl CityIndex {
+    /// The town a point belongs to: the municipality whose boundary holds it (smallest first),
+    /// unless the nearest town centre lies inside that same boundary and the municipality is not
+    /// a city (a local council of several villages keeps each village's own name); else the
+    /// nearest town centre.
+    fn at(&self, lon: f64, lat: f64) -> Option<usize> {
+        let near = self.nearest(lon, lat);
+        let muni = self
+            .muni_tree
+            .locate_all_at_point(&[lon, lat])
+            .map(|g| &self.munis[g.data])
+            .filter(|m| in_rings(&m.0, (lon, lat)))
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+        let Some((rings, town, _)) = muni else { return near };
+        match near {
+            Some(n) if n == *town => near,
+            Some(n) if self.kinds[*town] != "city" && in_rings(rings, self.pos[n]) => near,
+            _ => Some(*town),
+        }
+    }
+
+    /// Attach the municipal boundaries whose name is a town of the index and which hold that
+    /// town's place node.
+    fn set_munis(&mut self, munis: Vec<(Vec<String>, Vec<Vec<[i32; 2]>>)>) {
+        let mut by_name: FxHashMap<String, Vec<usize>> = FxHashMap::default();
+        for (i, n) in self.names.iter().enumerate() {
+            by_name.entry(canon(n)).or_default().push(i);
+        }
+        let mut rects = Vec::new();
+        for (names, rings) in munis {
+            let Some(town) = names.iter().filter_map(|n| by_name.get(n)).flatten().copied().find(|&i| in_rings(&rings, self.pos[i])) else {
+                continue;
+            };
+            let pts = rings.iter().flatten();
+            let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+            for p in pts {
+                let (x, y) = (p[0] as f64 / E7, p[1] as f64 / E7);
+                lo = [lo[0].min(x), lo[1].min(y)];
+                hi = [hi[0].max(x), hi[1].max(y)];
+            }
+            let area = (hi[0] - lo[0]) * (hi[1] - lo[1]);
+            rects.push(GeomWithData::new(Rectangle::from_corners(lo, hi), self.munis.len()));
+            self.munis.push((rings, town, area));
+        }
+        self.muni_tree = RTree::bulk_load(rects);
+    }
+
     fn nearest(&self, lon: f64, lat: f64) -> Option<usize> {
         let q = [lon * COS_LAT(), lat];
         let mut best: Option<(f64, usize)> = None;
@@ -854,6 +941,9 @@ pub fn build_at(
                 if let Some((names, full, info)) = council_names(r.tags()) {
                     let ways = r.members().filter(|m| m.member_type == osmpbf::RelMemberType::Way).map(|m| m.member_id).collect();
                     st.councils.push(CouncilRaw { names, full, ways, info });
+                } else if let Some(names) = muni_names(r.tags()) {
+                    let ways = r.members().filter(|m| m.member_type == osmpbf::RelMemberType::Way).map(|m| m.member_id).collect();
+                    st.munis.push(MuniRaw { names, ways });
                 }
             }
         })?;
@@ -861,8 +951,9 @@ pub fn build_at(
     // ---- pass 1b: node lists of the council boundaries' ways (relations come after the ways,
     // so their members are only known now)
     let mut council_ways: FxHashMap<i64, Span> = FxHashMap::default();
-    if !st.councils.is_empty() {
-        let wanted: FxHashSet<i64> = st.councils.iter().flat_map(|c| c.ways.iter().copied()).collect();
+    if !st.councils.is_empty() || !st.munis.is_empty() {
+        let wanted: FxHashSet<i64> =
+            st.councils.iter().flat_map(|c| c.ways.iter().copied()).chain(st.munis.iter().flat_map(|m| m.ways.iter().copied())).collect();
         let mut found: Vec<(i64, Vec<i64>)> = Vec::new();
         for blob in BlobReader::from_path(pbf)? {
             let blob = blob?;
@@ -881,7 +972,13 @@ pub fn build_at(
             st.arena.extend_from_slice(&refs);
             council_ways.insert(id, (s, refs.len() as u32));
         }
-        log::info!("geocode pass1b {:?}: {} councils, {} boundary ways", t0.elapsed(), st.councils.len(), council_ways.len());
+        log::info!(
+            "geocode pass1b {:?}: {} councils, {} municipalities, {} boundary ways",
+            t0.elapsed(),
+            st.councils.len(),
+            st.munis.len(),
+            council_ways.len()
+        );
     }
     log::info!(
         "geocode pass1 {:?}: places {} streets {} addrs {} pois {}",
@@ -970,7 +1067,15 @@ pub fn build_at(
             true
         });
     }
-    let mut cities = CityIndex { tree: RTree::new(), names: vec![], pops: vec![] };
+    let mut cities = CityIndex {
+        tree: RTree::new(),
+        names: vec![],
+        pops: vec![],
+        pos: vec![],
+        kinds: vec![],
+        muni_tree: RTree::new(),
+        munis: vec![],
+    };
     {
         let mut pts = Vec::new();
         for p in &pfs {
@@ -978,10 +1083,27 @@ pub fn build_at(
                 let idx = cities.names.len() as u32;
                 cities.names.push(name_of(&p.names));
                 cities.pops.push(p.pop);
+                cities.pos.push((p.lon, p.lat));
+                cities.kinds.push(p.kind);
                 pts.push(CityPt { xy: [p.lon * COS_LAT(), p.lat], idx });
             }
         }
         cities.tree = RTree::bulk_load(pts);
+        let munis = std::mem::take(&mut st.munis)
+            .into_iter()
+            .map(|m| {
+                let segs: Vec<Vec<[i32; 2]>> = m
+                    .ways
+                    .iter()
+                    .filter_map(|w| council_ways.get(w))
+                    .map(|s| resolve(*s, &st.arena, &needed, &coords).into_iter().map(|(x, y)| [x, y]).collect())
+                    .collect();
+                (m.names, crate::routing::areas::stitch(segs).0)
+            })
+            .filter(|(_, rings)| !rings.is_empty())
+            .collect();
+        cities.set_munis(munis);
+        log::info!("geocode municipal boundaries matched to towns: {}", cities.munis.len());
     }
     // regional councils: at the council offices when mapped, else at the settlement nearest the
     // middle of the council, else at a point inside the boundary
@@ -1025,7 +1147,7 @@ pub fn build_at(
     let city_pop = |c: Option<usize>| -> i64 { c.map(|i| cities.pops[i]).unwrap_or(0) };
     // landmarks rank by the size of their town ("כיכר רבין" in Tel Aviv before a street in Eilat)
     for p in pfs.iter_mut().filter(|p| p.kind == "landmark") {
-        p.pop = city_pop(cities.nearest(p.lon, p.lat)).max(500);
+        p.pop = city_pop(cities.at(p.lon, p.lat)).max(500);
     }
 
     // ---- streets
@@ -1052,7 +1174,7 @@ pub fn build_at(
         let mid = pts[pts.len() / 2];
         // a town named on the way itself (OsmAnd imports) wins over the nearest town centre
         let tagged = sr.city.and_then(|c| city_by_name.get(st.strs.vec[c as usize].as_str()).copied());
-        let city = tagged.or_else(|| cities.nearest(mid.0 as f64 / E7, mid.1 as f64 / E7));
+        let city = tagged.or_else(|| cities.at(mid.0 as f64 / E7, mid.1 as f64 / E7));
         let simp = simplify(&pts);
         let acc = accs.entry((key, city)).or_insert_with(|| Acc {
             names: sr.names.clone(),
@@ -1116,7 +1238,7 @@ pub fn build_at(
                 // shown as "עמק חפר, מועצה אזורית"; never the town nearest its label point
                 COUNCIL_HE.to_string()
             } else {
-                city_name(cities.nearest(pl.lon, pl.lat))
+                city_name(cities.at(pl.lon, pl.lat))
             };
             ins.execute(params![id, pl.names.he, pl.names.en, pl.names.ar, pl.kind, pl.lon, pl.lat, pl.pop, city, pl.info.to_json()])?;
             let [a, b, c] = pl.names.all();
@@ -1222,7 +1344,7 @@ pub fn build_at(
             }
             let city = match ar.city {
                 Some(c) => st.strs.vec[c as usize].clone(),
-                None => city_name(cities.nearest(lon, lat)),
+                None => city_name(cities.at(lon, lat)),
             };
             let (hk, hnum) = housenumber_key(&ar.hn);
             if hk.is_empty() {
@@ -1274,7 +1396,7 @@ pub fn build_at(
                 kosher: pr.kosher,
                 lon,
                 lat,
-                city: cities.nearest(lon, lat),
+                city: cities.at(lon, lat),
                 info: pr.info.clone(),
                 alt: pr.alt.clone(),
             });
@@ -1313,7 +1435,7 @@ pub fn build_at(
             if let Some(k) = info.phone.as_deref().and_then(phone_key) {
                 alt.push(k);
             }
-            list.push(PoiFinal { names, cat, hours: None, kosher: false, lon: e.lon, lat: e.lat, city: cities.nearest(e.lon, e.lat), info, alt: alt.join(" ") });
+            list.push(PoiFinal { names, cat, hours: None, kosher: false, lon: e.lon, lat: e.lat, city: cities.at(e.lon, e.lat), info, alt: alt.join(" ") });
             n_extra += 1;
         }
         if n_enriched > 0 {
@@ -1450,6 +1572,13 @@ mod real_data {
         // a regional council's name must not fall to a same-named street in some town
         let r = g.search("עמק חפר", Some([35.04, 31.93]), 5).unwrap();
         assert_eq!(r[0].category.as_deref(), Some("region"), "{:?}", r[0].name);
+        // north Jerusalem lies inside the municipal boundary: never א-ראם / ענאתא, the nearer
+        // town centres
+        for q in ["שדרות נווה יעקב", "משה דיין", "שדרות פסגת זאב"] {
+            let r = g.search(q, Some([35.24, 31.85]), 3).unwrap();
+            println!("== {q}: {:?}", r.iter().map(|x| (&x.name, &x.city)).collect::<Vec<_>>());
+            assert_eq!(r[0].city.as_deref(), Some("ירושלים"), "{q}");
+        }
     }
 }
 
