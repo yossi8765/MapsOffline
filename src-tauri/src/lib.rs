@@ -12,6 +12,8 @@ pub mod geo;
 pub mod geoclue;
 #[cfg(target_os = "macos")]
 pub mod corelocation;
+#[cfg(target_os = "macos")]
+pub mod mac_menu;
 pub mod geocode;
 pub mod history;
 pub mod location;
@@ -136,6 +138,8 @@ pub fn run() {
             // macOS hands links over as Apple Events, not on the command line: the one that
             // started the app waits like a command-line link, later ones go to the open window.
             #[cfg(target_os = "macos")]
+            mac_menu::install_handler(app.handle());
+            #[cfg(target_os = "macos")]
             {
                 use tauri::{Emitter, Manager};
                 use tauri_plugin_deep_link::DeepLinkExt;
@@ -199,6 +203,7 @@ pub fn run() {
             commands::app::settings_set,
             commands::app::app_info,
             commands::app::take_pending_link,
+            commands::app::set_app_menu,
             commands::app::logs_dir,
             commands::app::history_list,
             commands::app::history_add,

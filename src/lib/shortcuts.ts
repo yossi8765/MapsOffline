@@ -5,9 +5,8 @@ import type { I18nKey } from "./i18n";
 import type { Store } from "./store";
 import { toggleFullscreen } from "./fullscreen";
 
-/** macOS: the Command key (⌘) plays the part of Ctrl, and keys are shown the Mac way (⌘K). */
-// (the page only: Node, which runs the unit tests, reports "MacIntel" on a Mac developer machine)
-export const IS_MAC = typeof window !== "undefined" && typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || "");
+import { IS_MAC } from "./platform";
+export { IS_MAC };
 
 export interface Shortcut {
   id: string;

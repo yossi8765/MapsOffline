@@ -103,6 +103,13 @@ describe("shortcuts table", () => {
     expect(keyLabelsIn("Ctrl+K: הכול במקום אחד", true)).toBe("⌘K: הכול במקום אחד");
     expect(keyLabelsIn("Ctrl+K: x", false)).toBe("Ctrl+K: x");
   });
+  it("on a Mac no text sends the user to Windows", () => {
+    for (const lang of ["he", "en", "ar"])
+      for (const k of ["myLocationHint", "err_LOCATION_DENIED", "accent_system", "textSizeSystem", "textSizeHint"] as I18nKey[]) {
+        expect(translate(lang, k, true)).not.toMatch(/Windows/);
+      }
+    expect(translate("he", "myLocationHint", false)).toMatch(/Windows/);
+  });
 });
 
 describe("credits", () => {
@@ -163,5 +170,18 @@ describe("qr", () => {
   });
   it("encodes UTF-8 (Hebrew labels in geo: links)", () => {
     expect(() => encodeQr("geo:32.07,34.77?q=הרצל 12")).not.toThrow();
+  });
+});
+
+describe("macOS menu", () => {
+  it("every menu item is a shortcut with a run and a label in each language", async () => {
+    const { MENU_ACTION_IDS, menuLabels } = await import("./macMenu");
+    for (const id of MENU_ACTION_IDS) expect(SHORTCUTS.find((s) => s.id === id)?.run, id).toBeTypeOf("function");
+    for (const lang of ["he", "en"]) {
+      const l = menuLabels(lang);
+      for (const k of [...MENU_ACTION_IDS, "appName", "edit", "map", "view", "window", "helpMenu", "quit"]) expect(l[k], `${lang}:${k}`).toBeTruthy();
+    }
+    expect(menuLabels("he").edit).toBe("עריכה");
+    expect(menuLabels("he").settings).toBe("הגדרות…");
   });
 });
