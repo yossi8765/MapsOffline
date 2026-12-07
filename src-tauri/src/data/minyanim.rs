@@ -505,6 +505,55 @@ pub fn table_for(paths: &DataPaths, lon: f64, lat: f64, poi_name: Option<&str>) 
     }))
 }
 
+/// A Nedarim Plus synagogue that no point of the map's address index stands for.
+#[derive(Debug, Clone)]
+pub struct MosadPoint {
+    pub id: String,
+    pub name: String,
+    pub address: Option<String>,
+    pub lon: f64,
+    pub lat: f64,
+}
+
+/// Named synagogues with a timetable at the snapshot's main location.
+fn named_points(snap: &Snapshot) -> impl Iterator<Item = MosadPoint> + '_ {
+    snap.mosads.iter().filter(|m| !m.minyanim.is_empty()).filter_map(|m| {
+        let name = m.name.clone()?;
+        let [lon, lat] = *m.locations.first()?;
+        Some(MosadPoint { id: m.id.clone(), name, address: m.address.clone(), lon, lat })
+    })
+}
+
+static UNCOVERED: parking_lot::Mutex<Option<(usize, String, std::sync::Arc<Vec<MosadPoint>>)>> = parking_lot::Mutex::new(None);
+
+/// The synagogues of the snapshot that the map does not show yet: no place of worship of the
+/// index (`nearby(lon, lat, radius_m)` → (name, lon, lat, is_place_of_worship)) within
+/// [`NEAR_M`], and none within [`NAMED_M`] whose name agrees – the same rule `table_for` uses to
+/// find a POI's timetable, so every point added here gets its own. Cached per snapshot and
+/// `index_key` (changes when the address index is replaced).
+pub fn uncovered(paths: &DataPaths, index_key: &str, nearby: &dyn Fn(f64, f64, f64) -> Vec<(String, f64, f64, bool)>) -> anyhow::Result<std::sync::Arc<Vec<MosadPoint>>> {
+    let snap = cached(&paths.minyanim_file())?;
+    let key = std::sync::Arc::as_ptr(&snap) as usize;
+    if let Some((k, i, v)) = UNCOVERED.lock().as_ref() {
+        if *k == key && i == index_key {
+            return Ok(v.clone());
+        }
+    }
+    let t0 = Instant::now();
+    let out: Vec<MosadPoint> = named_points(&snap)
+        .filter(|m| {
+            !nearby(m.lon, m.lat, NAMED_M).iter().any(|(n, lon, lat, worship)| {
+                let d = dist_m([m.lon, m.lat], [*lon, *lat]);
+                (*worship && d <= NEAR_M) || (d <= NAMED_M && name_score(n, &m.name) >= 0.5)
+            })
+        })
+        .collect();
+    log::info!("minyanim: {} synagogues not on the map, added from Nedarim Plus ({} ms)", out.len(), t0.elapsed().as_millis());
+    let v = std::sync::Arc::new(out);
+    *UNCOVERED.lock() = Some((key, index_key.to_string(), v.clone()));
+    Ok(v)
+}
+
 /// Day letter of a chrono weekday (Sunday = א).
 fn day_letter(wd: chrono::Weekday) -> char {
     DAY_LETTERS[wd.num_days_from_sunday() as usize]
@@ -773,6 +822,31 @@ mod tests {
         eprintln!("{} upcoming near Jerusalem centre; first: {:?}", n.len(), n.first().map(|x| (&x.name, &x.prayer, &x.time, x.in_minutes, x.distance_m)));
         assert!(!n.is_empty());
         assert!(n.windows(2).all(|w| w[0].in_minutes <= w[1].in_minutes));
+        // synagogues the address index lacks; the Ashkenazi synagogue of Mif'al HaShas (Beitar
+        // Illit) is in OSM without religion=jewish: it must count as covered and get its timetable
+        let g = crate::geocode::open(&paths.geocode_file()).unwrap();
+        let near = |lon: f64, lat: f64, r: f64| {
+            let (dlat, dlon) = (r / 111_000.0, r / (111_320.0 * lat.to_radians().cos()));
+            g.pois_in_bbox(&["place_of_worship", "school", "college"], [lon - dlon, lat - dlat, lon + dlon, lat + dlat], 200, None)
+                .unwrap()
+                .into_iter()
+                .map(|p| {
+                    let w = p.category.as_deref().is_some_and(|c| c.starts_with("place_of_worship"));
+                    (p.name, p.lon, p.lat, w)
+                })
+                .collect()
+        };
+        let u = uncovered(&paths, "test", &near).unwrap();
+        let total = named_points(&load(&paths.minyanim_file()).unwrap()).count();
+        eprintln!("{} of {total} named synagogues are not in the index; e.g. {:?}", u.len(), u.iter().take(3).map(|m| &m.name).collect::<Vec<_>>());
+        assert!(!u.iter().any(|m| m.id == "7010940"));
+        let syn = g.pois_in_bbox(&["place_of_worship:jewish"], [35.113, 31.694, 35.117, 31.697], 50, None).unwrap();
+        assert!(syn.iter().any(|p| p.name == "בית הכנסת אשכנז"), "{:?}", syn.iter().map(|p| &p.name).collect::<Vec<_>>());
+        let t = table_for(&paths, 35.1152224, 31.6957081, Some("בית הכנסת אשכנז")).unwrap().expect("timetable");
+        assert_eq!(t.mosad_id, "7010940");
+        // no church or mosque in the synagogue layer or anywhere else in the Old City
+        let all = g.pois_in_bbox(&["place_of_worship"], [35.225, 31.772, 35.238, 31.782], 2000, None).unwrap();
+        assert!(all.iter().all(|p| p.category.as_deref() == Some("place_of_worship:jewish") || p.category.as_deref() == Some("place_of_worship")), "{:?}", all.iter().map(|p| (&p.name, &p.category)).collect::<Vec<_>>());
     }
 
     #[test]

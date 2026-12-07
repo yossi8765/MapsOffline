@@ -124,6 +124,12 @@ pnpm test --run              # frontend unit tests (vitest; src/**/*.test.ts[x],
 ```
 Always `cargo check` after touching Rust and `pnpm tsc --noEmit` after touching TS before declaring done.
 
+## Geocoder revision 7 (2026-12, user feedback)
+- Churches and mosques are never shown: `categories::normalize(cat, name)` turns `place_of_worship:christian|muslim` (and untagged ones named church/mosque in he/ar/en) into `HIDDEN` – applied on every POI read (`poi_row`, reverse) for old indexes and by the builder (skipped) for new ones; no lexicon entries for them, no picker categories. Untagged `place_of_worship` with a Hebrew name = `place_of_worship:jewish` (OSM often lacks `religion=jewish`).
+- New POI kinds: `speed_camera` / `red_light_camera` (OSM `highway=speed_camera`, `enforcement=*` nodes; the official data.gov.il A-3 list is behind a Google login) and `antenna:active` / `antenna:planned` (data.gov.il `antennaactive` 8935c8e5…, `antenna_hakama` ff398c7e…, Ministry of Environmental Protection, daily; every site kept, no 100 m merge). Picker: "מצלמות אכיפה", "אנטנות סלולריות", "אנטנות בהקמה" (off unless chosen).
+- Nedarim Plus synagogues the index lacks (~1100 of ~1400 named ones in 2026-12): `minyanim::uncovered` (no worship POI ≤ 25 m, no name match ≤ 120 m; cached per snapshot + index file) → added to `poi_layer` for the synagogue category from zoom 14 and to `geocode_search` by name/address words; ids `mosad:<id>`, category `place_of_worship:jewish`, so the place card shows their prayer times.
+- Route start: `navigateTo` (place card "navigate", quick destinations) without a location opens the route panel with the destination set and the cursor in the start field. Legacy 4.4 app: the start field is clickable (`SearchPanel.pickOrigin`, `RoutePanel.setOrigin`).
+
 ## Rules
 - Hebrew UI first, `dir="rtl"` on root; every string goes through `lib/i18n.ts`. Parallel streams add keys only under
   their own `// ===== [F1|F2|R1..R4] =====` marker at the end of each dictionary (same markers at the end of api.ts).

@@ -1,7 +1,8 @@
 //! Extra points of interest from Israel's open-data portal (data.gov.il, CKAN datastore API),
 //! for kinds OpenStreetMap often lacks: kindergartens / day-care / schools, sports facilities,
-//! bank branches, fire stations, declared beaches and the energy ministry's register of fuel
-//! stations (brand, address, phone). Fetched during the Israel geocoder
+//! bank branches, fire stations, declared beaches, the energy ministry's register of fuel
+//! stations (brand, address, phone) and the environment ministry's cellular antennas (active and
+//! being built). Fetched during the Israel geocoder
 //! build and merged into its `pois` (an OSM point of the same category within ~100 m wins).
 //! A dataset that cannot be fetched is skipped; the build never fails because of it.
 use std::time::Duration;
@@ -122,6 +123,79 @@ fn sports(rs: &[Map<String, Value>]) -> Vec<ExtPoi> {
         .collect()
 }
 
+/// "PHI (משרת את הוט ופרטנר)" → "PHI (הוט ופרטנר)".
+fn operator_name(s: &str) -> String {
+    s.replace("משרת את ", "").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn address_in(addr: &str, town: &str) -> Option<String> {
+    let addr = addr.trim().trim_end_matches('.');
+    match (addr.is_empty(), town.is_empty() || addr.contains(town)) {
+        (true, true) => None,
+        (true, false) => Some(town.to_string()),
+        (false, true) => Some(addr.to_string()),
+        (false, false) => Some(format!("{addr}, {town}")),
+    }
+}
+
+/// Active cellular antennas (Ministry of Environmental Protection, `antennaactive`, updated
+/// daily): operator, address, site kind, technology and the measured radiation.
+fn antennas_active(rs: &[Map<String, Value>]) -> Vec<ExtPoi> {
+    rs.iter()
+        .filter_map(|r| {
+            let (lon, lat) = from_itm(num(r, "X_ITM"), num(r, "Y_ITM"))?;
+            let company = operator_name(s(r, "חברה"));
+            let mut extra: Vec<String> = Vec::new();
+            for k in ["סוג אתר", "טכנולוגיית שידור"] {
+                let v = s(r, k).split_whitespace().collect::<Vec<_>>().join(" ");
+                if !v.is_empty() {
+                    extra.push(v);
+                }
+            }
+            if let Some(p) = num(r, "תוצאה מירבית ב% ביחס לסף הבריאות") {
+                extra.push(format!("קרינה מרבית שנמדדה: {:.1}% מסף הבריאות", p));
+            }
+            let info = PoiInfo {
+                operator: (!company.is_empty()).then(|| company.clone()),
+                address: address_in(s(r, "כתובת האתר"), s(r, "עיר")),
+                extra: (!extra.is_empty()).then(|| extra.join(" · ")),
+                ..Default::default()
+            };
+            let name = if company.is_empty() { "אנטנה סלולרית".to_string() } else { format!("אנטנה סלולרית – {company}") };
+            Some(ExtPoi { name, cat: "antenna:active", lon, lat, info: Some(info) })
+        })
+        .collect()
+}
+
+/// Cellular antennas being built: requests for a construction permit (Ministry of Environmental
+/// Protection, `antenna_hakama`).
+fn antennas_planned(rs: &[Map<String, Value>]) -> Vec<ExtPoi> {
+    rs.iter()
+        .filter_map(|r| {
+            let (lon, lat) = from_itm(num(r, "X_ITM"), num(r, "Y_ITM"))?;
+            let company = operator_name(s(r, "חברה"));
+            let mut extra: Vec<String> = Vec::new();
+            let kind = s(r, "סוג המוקד");
+            if !kind.is_empty() {
+                extra.push(kind.to_string());
+            }
+            // "2025-12-03 00:00:00" → 03/12/2025
+            let date = s(r, "תאריך הגשת הבקשה");
+            if let (Some(y), Some(m), Some(d)) = (date.get(0..4), date.get(5..7), date.get(8..10)) {
+                extra.push(format!("בקשה להיתר הקמה: {d}/{m}/{y}"));
+            }
+            let info = PoiInfo {
+                operator: (!company.is_empty()).then(|| company.clone()),
+                address: address_in(s(r, "כתובת + תאור"), s(r, "ישוב")),
+                extra: (!extra.is_empty()).then(|| extra.join(" · ")),
+                ..Default::default()
+            };
+            let name = if company.is_empty() { "אנטנה בהקמה".to_string() } else { format!("אנטנה בהקמה – {company}") };
+            Some(ExtPoi { name, cat: "antenna:planned", lon, lat, info: Some(info) })
+        })
+        .collect()
+}
+
 /// Bank branches (Bank of Israel). The columns are swapped: X = latitude, Y = longitude.
 fn banks(rs: &[Map<String, Value>]) -> Vec<ExtPoi> {
     rs.iter()
@@ -209,12 +283,14 @@ const FUEL_PHONES: &str = "ff3b653c-d268-4eb7-a86b-6de69e77043a";
 type Parser = fn(&[Map<String, Value>]) -> Vec<ExtPoi>;
 
 /// (label, resource id, parser)
-const DATASETS: [(&str, &str, Parser); 5] = [
+const DATASETS: [(&str, &str, Parser); 7] = [
     ("מוסדות חינוך", "2055063b-93e8-4d6a-b2c5-c253d18c0cf6", education),
     ("מתקני ספורט", "f8dbd3ed-2c62-4d0e-bbaa-b6a15a0e5f7d", sports),
     ("סניפי בנקים", "2202bada-4baf-45f5-aa61-8c5bad9646d3", banks),
     ("תחנות כיבוי", "7f3009dd-b299-462c-8a6d-9c645b68059f", fire),
     ("חופי רחצה", "48cbb4b2-4492-4a33-93f9-b615e37d8eb5", beaches),
+    ("אנטנות סלולריות פעילות", "8935c8e5-ec77-421f-af86-d970583195f8", antennas_active),
+    ("אנטנות סלולריות בהקמה", "ff398c7e-c522-4ee8-a53a-312b188a573d", antennas_planned),
 ];
 
 /// Every dataset that can be fetched now; `report` gets a Hebrew line per dataset.

@@ -111,7 +111,8 @@ export interface MapSlice {
   setMarker: (m: { lonlat: LonLat; label: string } | null) => void;
   refreshTiles: () => Promise<void>;
   /** Ask the OS for the position (system consent dialog on first use); flies there when `fly`. */
-  locate: (fly?: boolean) => Promise<MyLocation | null>;
+  /** `quiet`: no error toast when the location cannot be found (the caller handles it). */
+  locate: (fly?: boolean, quiet?: boolean) => Promise<MyLocation | null>;
 
   // ---- map tools (IMPROVEMENTS stream F2). Signatures shared with the other streams.
   startMeasure: (at?: LonLat) => void;
@@ -322,7 +323,7 @@ export const createMapSlice: SliceCreator<MapSlice> = (set, get) => ({
       set({ tilesUrl: null, satelliteUrl: null, terrainUrl: null, worldUrl: null, tilesChecked: true });
     }
   },
-  locate: async (fly = true) => {
+  locate: async (fly = true, quiet = false) => {
     const t = get().t;
     set({ locating: true });
     try {
@@ -331,6 +332,7 @@ export const createMapSlice: SliceCreator<MapSlice> = (set, get) => ({
       if (fly) get().flyToPoint([loc.lon, loc.lat], loc.accuracyM > 500 ? 13 : 16);
       return loc;
     } catch (e) {
+      if (quiet) return null;
       get().toast("error", errorCode(e) === "LOCATION_DENIED" ? t("err_LOCATION_DENIED") : t("err_LOCATION_UNAVAILABLE"));
       return null;
     } finally {

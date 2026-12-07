@@ -503,6 +503,9 @@ impl Geocoder {
         let mut out: Vec<GeoResult> = Vec::new();
         for row in st.query_map(params![format!("\"{key}\"")], poi_row)? {
             let r = row?;
+            if categories::is_hidden(&r.cat) {
+                continue;
+            }
             // the token matched; keep only places whose stored phone really is this number
             let phone_ok = PoiInfo::from_json(r.info.as_deref()).and_then(|i| i.phone).and_then(|p| info::phone_key(&p)).is_some_and(|p| p == key);
             if !phone_ok {
@@ -1217,6 +1220,9 @@ impl Geocoder {
             let rows = st.query_map(params![fts, per_table[2] as i64], poi_row)?;
             for row in rows {
                 let r = row?;
+                if categories::is_hidden(&r.cat) {
+                    continue;
+                }
                 out.push(self.poi_cand(r));
             }
         }
@@ -1270,7 +1276,12 @@ impl Geocoder {
         let esc = |c: &str| c.replace('\'', "''");
         let cat_sql = cats
             .iter()
-            .map(|c| if c.contains(':') { format!("p.category = '{}'", esc(c)) } else { format!("p.category = '{0}' OR p.category LIKE '{0}:%'", esc(c)) })
+            .map(|c| match *c {
+                // untagged places of worship with a Hebrew name are synagogues (categories::normalize)
+                "place_of_worship:jewish" => "p.category = 'place_of_worship:jewish' OR p.category = 'place_of_worship'".to_string(),
+                c if c.contains(':') => format!("p.category = '{}'", esc(c)),
+                c => format!("p.category = '{0}' OR p.category LIKE '{0}:%'", esc(c)),
+            })
             .collect::<Vec<_>>()
             .join(" OR ");
         let mut st = self.conn.prepare_cached(&format!(
@@ -1667,6 +1678,9 @@ impl Geocoder {
             let mut best: Option<(f64, PoiRow)> = None;
             for row in rows {
                 let p = row?;
+                if categories::is_hidden(&p.cat) {
+                    continue;
+                }
                 let d = haversine_m(here, [p.lon, p.lat]);
                 if d <= r && best.as_ref().is_none_or(|b| d < b.0) {
                     best = Some((d, p));
@@ -1779,6 +1793,10 @@ impl Geocoder {
             let mut best: Option<(f64, GeoResult)> = None;
             for row in rows {
                 let (id, name, cat, city, plon, plat) = row?;
+                let cat = categories::normalize(&cat, &name).map_or(cat, str::to_string);
+                if categories::is_hidden(&cat) {
+                    continue;
+                }
                 let d = haversine_m(here, [plon, plat]);
                 if d <= r && best.as_ref().is_none_or(|b| d < b.0) {
                     best = Some((
@@ -1840,10 +1858,13 @@ struct PoiRow {
 }
 
 fn poi_row(r: &rusqlite::Row) -> rusqlite::Result<PoiRow> {
+    let name: String = r.get(1)?;
+    let cat: String = r.get(2)?;
+    let cat = categories::normalize(&cat, &name).map_or(cat, str::to_string);
     Ok(PoiRow {
         id: r.get(0)?,
-        name: r.get(1)?,
-        cat: r.get(2)?,
+        name,
+        cat,
         city: r.get(3)?,
         lon: r.get(4)?,
         lat: r.get(5)?,

@@ -162,8 +162,23 @@ export async function navigateTo(to: { lon: number; lat: number; label: string; 
   try {
     const s = useStore.getState();
     const recent = s.myLocation && Date.now() - s.myLocation.at < 60_000 ? s.myLocation : null;
-    const loc = recent ?? (await s.locate(false));
-    if (!loc) return;
+    const loc = recent ?? (await s.locate(false, true));
+    if (!loc) {
+      // no GPS / location service (players, desktops): plan the route from a start point the user
+      // chooses instead – keep one already chosen, otherwise put the cursor in the empty field
+      const cur = useStore.getState();
+      const from = cur.waypoints[0];
+      const keepFrom = from && from.label !== s.t("myLocation") ? from : null;
+      useStore.setState({ waypoints: [keepFrom, to] });
+      if (keepFrom) {
+        cur.setPanel("route");
+        void useStore.getState().computeRoute();
+      } else {
+        cur.toast("info", s.t("navPickStart"));
+        cur.focusRouteField();
+      }
+      return;
+    }
     s.toast("info", s.t("computing"));
     useStore.setState({
       waypoints: [{ lon: loc.lon, lat: loc.lat, label: s.t("myLocation") }, to],

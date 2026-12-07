@@ -24,10 +24,6 @@ const LEXICON: &[(&str, &[&str])] = &[
     ("בית מדרש", &["place_of_worship:jewish"]),
     ("בית המדרש", &["place_of_worship:jewish"]),
     ("ביהמד", &["place_of_worship:jewish"]),
-    ("מסגד", &["place_of_worship:muslim"]),
-    ("כנסייה", &["place_of_worship:christian"]),
-    ("כנסיה", &["place_of_worship:christian"]),
-    ("כנסיית", &["place_of_worship:christian"]),
     ("מקווה", &["mikveh", "mikvah", "public_bath"]),
     ("מקוה", &["mikveh", "mikvah", "public_bath"]),
     ("בית עלמין", &["grave_yard", "cemetery"]),
@@ -209,8 +205,19 @@ const LEXICON: &[(&str, &[&str])] = &[
     ("דפיברילטור", &["defibrillator"]),
     ("דפיברילטורים", &["defibrillator"]),
     ("מכשיר החייאה", &["defibrillator"]),
-    ("מסגדים", &["place_of_worship:muslim"]),
-    ("כנסיות", &["place_of_worship:christian"]),
+    // enforcement cameras (OSM) and cellular antennas (Ministry of Environmental Protection)
+    ("מצלמת אכיפה", &["speed_camera", "red_light_camera"]),
+    ("מצלמות אכיפה", &["speed_camera", "red_light_camera"]),
+    ("מצלמת מהירות", &["speed_camera"]),
+    ("מצלמות מהירות", &["speed_camera"]),
+    ("מצלמת רמזור", &["red_light_camera"]),
+    ("מצלמות רמזור", &["red_light_camera"]),
+    ("אנטנה", &["antenna"]),
+    ("אנטנות", &["antenna"]),
+    ("אנטנה סלולרית", &["antenna"]),
+    ("אנטנות סלולריות", &["antenna"]),
+    ("אתר סלולרי", &["antenna"]),
+    ("אנטנות בהקמה", &["antenna:planned"]),
     ("תצפית", &["viewpoint"]),
     ("נקודת תצפית", &["viewpoint"]),
     ("מצפה", &["viewpoint", "observatory"]),
@@ -231,9 +238,13 @@ pub fn label(cat: &str) -> String {
     match base {
         "place_of_worship" => match sub {
             "jewish" => "בית כנסת",
-            "muslim" => "מסגד",
-            "christian" => "כנסייה",
             _ => "בית תפילה",
+        },
+        "speed_camera" => "מצלמת מהירות",
+        "red_light_camera" => "מצלמת רמזור",
+        "antenna" => match sub {
+            "planned" => "אנטנה סלולרית בהקמה",
+            _ => "אנטנה סלולרית",
         },
         "mall" => "קניון",
         "restaurant" => "מסעדה",
@@ -322,6 +333,41 @@ pub fn label(cat: &str) -> String {
         other => other,
     }
     .to_string()
+}
+
+/// Category of points the app never shows (churches and mosques); see [`normalize`].
+pub const HIDDEN: &str = "hidden";
+
+pub fn is_hidden(cat: &str) -> bool {
+    cat == HIDDEN
+}
+
+/// Words in a place-of-worship name that mark a church or a mosque (Hebrew, Arabic, English).
+const NOT_SYNAGOGUE: &[&str] = &[
+    "כנסיי", "כנסית", "כנסיה", "מסגד", "מנזר", "קתדרל", "בזיליק", "קפלה", "ג'אמע", "جامع", "مسجد", "كنيسة", "دير", "church", "mosque", "monastery",
+    "cathedral", "basilica", "chapel", "convent",
+];
+
+/// The category to use for a stored POI: churches and mosques become [`HIDDEN`] (never listed,
+/// drawn or found); a place of worship without a religion tag whose name is Hebrew and is not a
+/// church or mosque is a synagogue (OSM often omits `religion=jewish`, which left such
+/// synagogues out of the synagogue layer and without prayer times). Indexes built before this
+/// rule are corrected on read; new builds store the corrected value.
+pub fn normalize(cat: &str, name: &str) -> Option<&'static str> {
+    match cat {
+        "place_of_worship:christian" | "place_of_worship:muslim" => Some(HIDDEN),
+        "place_of_worship" => {
+            let lower = name.to_lowercase();
+            if NOT_SYNAGOGUE.iter().any(|w| lower.contains(w)) {
+                Some(HIDDEN)
+            } else if name.chars().any(|c| ('\u{05d0}'..='\u{05ea}').contains(&c)) && !name.chars().any(|c| ('\u{0600}'..='\u{06ff}').contains(&c)) {
+                Some("place_of_worship:jewish")
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
 
 /// Does the stored category `cat` belong to the category set `set`?
@@ -441,7 +487,6 @@ mod tests {
     #[test]
     fn labels_and_matching() {
         assert_eq!(label("place_of_worship:jewish"), "בית כנסת");
-        assert_eq!(label("place_of_worship:muslim"), "מסגד");
         assert_eq!(label("place_of_worship"), "בית תפילה");
         assert_eq!(label("supermarket"), "סופרמרקט");
         assert!(matches("place_of_worship:jewish", &["place_of_worship"]));
@@ -453,8 +498,23 @@ mod tests {
     }
 
     #[test]
+    fn churches_and_mosques_hidden_untagged_synagogues_found() {
+        assert_eq!(normalize("place_of_worship:christian", "כנסיית הקבר"), Some(HIDDEN));
+        assert_eq!(normalize("place_of_worship:muslim", "מסגד עומר"), Some(HIDDEN));
+        assert_eq!(normalize("place_of_worship", "בית הכנסת אשכנז"), Some("place_of_worship:jewish"));
+        assert_eq!(normalize("place_of_worship", "ישיבת הר''ן"), Some("place_of_worship:jewish"));
+        assert_eq!(normalize("place_of_worship", "כנסיית הבשורה"), Some(HIDDEN));
+        assert_eq!(normalize("place_of_worship", "مسجد الجزار"), Some(HIDDEN));
+        assert_eq!(normalize("place_of_worship", "St. George Church"), Some(HIDDEN));
+        assert_eq!(normalize("place_of_worship", "مقام النبي شعيب"), None);
+        assert_eq!(normalize("place_of_worship:jewish", "חב\"ד"), None);
+        assert_eq!(normalize("fuel", "פז"), None);
+        assert!(detect(&t("מסגד")).is_none() || !detect(&t("מסגד")).unwrap().cats.iter().any(|c| c.contains("muslim")));
+    }
+
+    #[test]
     fn new_categories() {
-        for (q, c) in [("ברזייה", "drinking_water"), ("דפיברילטור", "defibrillator"), ("מקלט", "shelter"), ("חניון לילה", "camp_site"), ("שירותים ציבוריים", "toilets"), ("מסגדים", "place_of_worship:muslim")] {
+        for (q, c) in [("ברזייה", "drinking_water"), ("דפיברילטור", "defibrillator"), ("מקלט", "shelter"), ("חניון לילה", "camp_site"), ("שירותים ציבוריים", "toilets"), ("מצלמות אכיפה", "speed_camera"), ("אנטנות סלולריות", "antenna")] {
             let m = detect(&t(q)).unwrap_or_else(|| panic!("{q}"));
             assert!(m.cats.contains(&c), "{q}: {:?}", m.cats);
         }

@@ -27,7 +27,10 @@ pub const SCHEMA_VERSION: &str = "3";
 /// offline Wikipedia summaries (`wiki`, `wiki_qid`).
 /// 5 = regional councils (admin_level 8 boundary relations) as places of kind `region`.
 /// 6 = towns from municipal boundaries (admin_level 8) before the nearest town centre.
-pub const BUILD_REV: u32 = 6;
+/// 7 = no churches / mosques, untagged Hebrew-named places of worship as synagogues,
+/// enforcement cameras (`speed_camera`, `red_light_camera`) and cellular antennas
+/// (`antenna:active`, `antenna:planned`, data.gov.il).
+pub const BUILD_REV: u32 = 7;
 thread_local! {
     /// cos(reference latitude) for the flat-earth distances of one build (the build runs on one
     /// thread; countries are built concurrently on different threads). Israel: cos(31.5°).
@@ -121,7 +124,7 @@ const POI_KEYS: [&str; 12] = [
 
 /// Categories worth keeping without a name: found by category ("ברזייה", "דפיברילטור") and shown
 /// on the map layer.
-const NAMELESS_OK: &[&str] = &["spring", "viewpoint", "toilets", "drinking_water", "shelter", "defibrillator", "playground", "camp_site", "charging_station", "atm"];
+const NAMELESS_OK: &[&str] = &["spring", "viewpoint", "toilets", "drinking_water", "shelter", "defibrillator", "playground", "camp_site", "charging_station", "atm", "speed_camera", "red_light_camera"];
 
 /// `amenity=shelter` kinds that are not a protected space (bus stops, picnic roofs …).
 const SHELTER_SKIP: &[&str] = &[
@@ -179,6 +182,7 @@ fn classify<'a>(tags: impl Iterator<Item = (&'a str, &'a str)>) -> Option<Roles>
     let (mut name, mut name_he, mut name_en, mut name_ar) = ("", "", "", "");
     let (mut place, mut highway, mut hn, mut street, mut addr_place, mut city) = ("", "", "", "", "", "");
     let mut religion = "";
+    let mut enforcement = "";
     let mut road_ref = "";
     let mut hours = "";
     let mut kosher = false;
@@ -202,6 +206,7 @@ fn classify<'a>(tags: impl Iterator<Item = (&'a str, &'a str)>) -> Option<Roles>
             "addr:place" => addr_place = v,
             "addr:city" => city = v,
             "religion" => religion = v,
+            "enforcement" => enforcement = v,
             "opening_hours" => hours = v,
             "diet:kosher" | "kosher" => kosher = matches!(v, "yes" | "only"),
             "population" => pop = v.trim().replace(',', "").parse().unwrap_or(0),
@@ -240,6 +245,12 @@ fn classify<'a>(tags: impl Iterator<Item = (&'a str, &'a str)>) -> Option<Roles>
         if val == "place_of_worship" && matches!(religion, "jewish" | "muslim" | "christian") {
             val = format!("place_of_worship:{religion}");
         }
+        // churches and mosques are left out; untagged synagogues get their religion
+        match super::categories::normalize(&val, primary) {
+            Some(c) if super::categories::is_hidden(c) => continue,
+            Some(c) => val = c.to_string(),
+            None => {}
+        }
         if val == "shelter" && SHELTER_SKIP.contains(&shelter_type) {
             continue;
         }
@@ -249,6 +260,12 @@ fn classify<'a>(tags: impl Iterator<Item = (&'a str, &'a str)>) -> Option<Roles>
         poi = Some(POI_KEYS[i]);
         poi_val = val;
         break;
+    }
+    // enforcement cameras: highway=speed_camera, or a node tagged enforcement=traffic_signals /
+    // red_light_camera / maxspeed (red-light cameras are often drawn on the signal node)
+    if poi.is_none() && (highway == "speed_camera" || matches!(enforcement, "traffic_signals" | "red_light_camera" | "maxspeed" | "average_speed")) {
+        poi = Some("highway");
+        poi_val = if matches!(enforcement, "traffic_signals" | "red_light_camera") { "red_light_camera" } else { "speed_camera" }.to_string();
     }
     if primary.is_empty() && hn.is_empty() && road_refs.is_empty() && poi.is_none() {
         return None;
@@ -1412,7 +1429,9 @@ pub fn build_at(
         for e in extra {
             let cat = st.strs.id(e.cat);
             let (x, y) = cell(e.lon, e.lat);
-            let near = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (dx, dy))).find_map(|(dx, dy)| osm_cells.get(&(cat, x + dx, y + dy)).copied());
+            // antennas: every registered site counts (several operators often share a roof)
+            let own_sites = e.cat.starts_with("antenna");
+            let near = if own_sites { None } else { (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (dx, dy))).find_map(|(dx, dy)| osm_cells.get(&(cat, x + dx, y + dy)).copied()) };
             if let Some(i) = near {
                 // OSM has it: the register only fills in what OSM lacks (brand, phone, address)
                 if let Some(info) = &e.info {

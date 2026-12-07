@@ -4,6 +4,87 @@
 #[allow(unused_imports)]
 use super::prelude::*;
 
+// ---------------------------------------------------------------- Nedarim Plus synagogues
+
+/// The Nedarim Plus synagogues (weekly prayer-times snapshot) that no point of the Israel address
+/// index stands for – OpenStreetMap misses many. Empty when the snapshot is not installed.
+fn extra_synagogues(st: &AppState) -> Arc<Vec<crate::data::minyanim::MosadPoint>> {
+    let paths = st.paths();
+    if !paths.minyanim_file().exists() {
+        return Arc::new(Vec::new());
+    }
+    let gfile = paths.geocode_file();
+    let key = std::fs::metadata(&gfile).and_then(|m| m.modified()).map(|t| format!("{}:{t:?}", gfile.display())).unwrap_or_default();
+    let worship = ["place_of_worship", "school", "college"];
+    let res = st.with_geocoder(|g| {
+        crate::data::minyanim::uncovered(&paths, &key, &|lon, lat, r| {
+            let (dlat, dlon) = (r / 111_000.0, r / (111_320.0 * lat.to_radians().cos().max(0.2)));
+            g.pois_in_bbox(&worship, [lon - dlon, lat - dlat, lon + dlon, lat + dlat], 200, None)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|p| {
+                    let w = p.category.as_deref().is_some_and(|c| c.starts_with("place_of_worship"));
+                    (p.name, p.lon, p.lat, w)
+                })
+                .collect()
+        })
+    });
+    match res {
+        Ok(v) => v,
+        // no address index: every synagogue of the snapshot is new
+        Err(e) if e.to_string() == "NO_GEOCODE_DATA" => crate::data::minyanim::uncovered(&paths, "", &|_, _, _| Vec::new()).unwrap_or_default(),
+        Err(e) => {
+            log::warn!("Nedarim Plus synagogues: {e:#}");
+            Arc::new(Vec::new())
+        }
+    }
+}
+
+fn mosad_result(m: &crate::data::minyanim::MosadPoint, score: f64) -> GeoResult {
+    GeoResult {
+        id: format!("mosad:{}", m.id),
+        name: m.name.clone(),
+        kind: GeoKind::Poi,
+        precision: GeoPrecision::Exact,
+        lon: m.lon,
+        lat: m.lat,
+        city: None,
+        street: None,
+        house_number: None,
+        score,
+        extra: Some(Box::new(GeoExtra { category_label: Some("בית כנסת".into()), address: m.address.clone(), ..Default::default() })),
+        category: Some("place_of_worship:jewish".into()),
+    }
+}
+
+/// Words of a search for synagogue names: lower case, quote marks dropped ("הש\"ס" = "השס").
+fn fold_words(s: &str) -> Vec<String> {
+    s.split(|c: char| c.is_whitespace() || c == ',' || c == '-')
+        .map(|w| w.chars().filter(|c| !matches!(c, '"' | '\'' |'״' | '׳' | '`')).collect::<String>().to_lowercase())
+        .filter(|w| w.chars().count() >= 2)
+        .collect()
+}
+
+/// Nedarim Plus synagogues whose name + address hold every word of the query (at most `max`,
+/// nearest to `near` first).
+fn search_synagogues(st: &AppState, q: &str, near: Option<LonLat>, max: usize) -> Vec<GeoResult> {
+    let words = fold_words(q);
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let list = extra_synagogues(st);
+    let mut hits: Vec<(f64, &crate::data::minyanim::MosadPoint)> = list
+        .iter()
+        .filter(|m| {
+            let hay = fold_words(&format!("{} {}", m.name, m.address.as_deref().unwrap_or(""))).join(" ");
+            words.iter().all(|w| hay.contains(w.as_str()))
+        })
+        .map(|m| (near.map_or(0.0, |p| (p[0] - m.lon).hypot(p[1] - m.lat)), m))
+        .collect();
+    hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+    hits.into_iter().take(max).map(|(_, m)| mosad_result(m, 50.0)).collect()
+}
+
 // ---------------------------------------------------------------- geocoding
 
 /// Typed coordinates in any supported format; bare numbers that fit both ways are read in the
@@ -74,6 +155,11 @@ fn search_all(st: &Arc<AppState>, query: &str, near: Option<LonLat>, limit: usiz
             }
             None => false,
         });
+    }
+    // synagogues known only to Nedarim Plus (prayer times), after the index's own results
+    if out.len() < limit * 2 {
+        let room = (limit * 2 - out.len()).min(5);
+        out.extend(search_synagogues(st, &q, near, room));
     }
     // the same area installed twice (e.g. from Geofabrik and from OsmAnd, "keep both"): one
     // result per name and place
@@ -221,6 +307,13 @@ pub async fn poi_layer(state: State<'_, Arc<AppState>>, cats: Vec<String>, bbox:
                     out.append(&mut v);
                 }
             }
+        }
+        // synagogues layer: also the Nedarim Plus synagogues the index lacks (from street zoom;
+        // further out the index's own, thinned, are enough)
+        if crate::geocode::categories::matches("place_of_worship:jewish", &c) && zoom.is_none_or(|z| z >= 14.0) && overlaps(&crate::paths::BBOX_ISRAEL) {
+            let inside = |m: &&crate::data::minyanim::MosadPoint| m.lon >= bbox[0] && m.lon <= bbox[2] && m.lat >= bbox[1] && m.lat <= bbox[3];
+            let list = extra_synagogues(&st);
+            out.extend(list.iter().filter(inside).take(limit.saturating_sub(out.len())).map(|m| mosad_result(m, -16.0)));
         }
         Ok(out)
     })

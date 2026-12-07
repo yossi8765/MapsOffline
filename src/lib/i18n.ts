@@ -570,8 +570,9 @@ const he = {
   grpEducation: "חינוך",
   grpLeisure: "פנאי ותיירות",
   catYeshiva: "ישיבות ובתי מדרש",
-  catMosque: "מסגדים",
-  catChurch: "כנסיות",
+  catCameras: "מצלמות אכיפה",
+  catAntenna: "אנטנות סלולריות",
+  catAntennaPlanned: "אנטנות בהקמה",
   catCemetery: "בתי עלמין",
   catCharging: "טעינת רכב חשמלי",
   catBusStation: "תחנות מרכזיות",
@@ -1173,6 +1174,7 @@ const he = {
   coordUtm: "UTM",
   coordDms: "מעלות, דקות ושניות",
   coordPlus: "Plus Code",
+  navPickStart: "המיקום אינו זמין – בחרו נקודת יציאה",
 
 };
 
@@ -1740,8 +1742,9 @@ const en: Record<I18nKey, string> = {
   grpEducation: "Education",
   grpLeisure: "Leisure & tourism",
   catYeshiva: "Yeshivot & batei midrash",
-  catMosque: "Mosques",
-  catChurch: "Churches",
+  catCameras: "Enforcement cameras",
+  catAntenna: "Cellular antennas",
+  catAntennaPlanned: "Antennas being built",
   catCemetery: "Cemeteries",
   catCharging: "EV charging",
   catBusStation: "Bus terminals",
@@ -2319,6 +2322,7 @@ const en: Record<I18nKey, string> = {
   coordUtm: "UTM",
   coordDms: "Degrees, minutes, seconds",
   coordPlus: "Plus Code",
+  navPickStart: "Location is unavailable – choose a starting point",
 
 };
 
