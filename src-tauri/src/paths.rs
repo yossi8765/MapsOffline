@@ -177,7 +177,7 @@ impl DataPaths {
         self.downloads_dir().join("israel-public-transportation.zip")
     }
     pub fn pmtiles_cli(&self) -> PathBuf {
-        self.downloads_dir().join("pmtiles.exe")
+        self.downloads_dir().join(if cfg!(windows) { "pmtiles.exe" } else { "pmtiles" })
     }
 
     pub fn component_file(&self, c: DataComponent) -> PathBuf {

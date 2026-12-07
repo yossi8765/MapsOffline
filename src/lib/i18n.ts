@@ -1,4 +1,5 @@
 import { useStore } from "./store";
+import { IS_MAC } from "./platform";
 
 const he = {
   appName: "מפות אופליין",
@@ -1004,6 +1005,27 @@ const he = {
   satRoads: "כבישים על התצלום",
   satLabels: "שמות על התצלום",
   shortcutFullscreen: "מסך מלא",
+  // macOS menu bar
+  menuAbout: "אודות מפות אופליין",
+  menuServices: "שירותים",
+  menuHide: "הסתר את מפות אופליין",
+  menuHideOthers: "הסתר אחרים",
+  menuShowAll: "הצג הכל",
+  menuQuit: "צא ממפות אופליין",
+  menuEdit: "עריכה",
+  menuUndo: "בטל",
+  menuRedo: "בצע שוב",
+  menuCut: "גזור",
+  menuCopy: "העתק",
+  menuPaste: "הדבק",
+  menuSelectAll: "בחר הכל",
+  menuMap: "מפה",
+  menuView: "תצוגה",
+  menuWindow: "חלון",
+  menuMinimize: "מזער",
+  menuZoom: "הגדל",
+  menuCloseWindow: "סגור חלון",
+  menuHelp: "עזרה",
   favGroupShowOnMap: "הצג במפה",
   favGroupHideOnMap: "הסתר מהמפה",
   // map footer
@@ -2163,6 +2185,27 @@ const en: Record<I18nKey, string> = {
   satRoads: "Roads over the imagery",
   satLabels: "Names over the imagery",
   shortcutFullscreen: "Full screen",
+  // macOS menu bar
+  menuAbout: "About MapsOffline",
+  menuServices: "Services",
+  menuHide: "Hide MapsOffline",
+  menuHideOthers: "Hide Others",
+  menuShowAll: "Show All",
+  menuQuit: "Quit MapsOffline",
+  menuEdit: "Edit",
+  menuUndo: "Undo",
+  menuRedo: "Redo",
+  menuCut: "Cut",
+  menuCopy: "Copy",
+  menuPaste: "Paste",
+  menuSelectAll: "Select All",
+  menuMap: "Map",
+  menuView: "View",
+  menuWindow: "Window",
+  menuMinimize: "Minimize",
+  menuZoom: "Zoom",
+  menuCloseWindow: "Close Window",
+  menuHelp: "Help",
   favGroupShowOnMap: "Show on the map",
   favGroupHideOnMap: "Hide from the map",
   creditMapi: "Survey of Israel",
@@ -2328,8 +2371,27 @@ const en: Record<I18nKey, string> = {
 
 const dicts: Record<string, Record<I18nKey, string>> = { he, en };
 
-export function translate(lang: string, key: I18nKey): string {
-  return dicts[lang]?.[key] ?? he[key] ?? key;
+/** macOS: texts that name Windows or its settings. */
+const macHe: Partial<Record<I18nKey, string>> = {
+  myLocationHint: "לפי שירותי המיקום של macOS",
+  err_LOCATION_DENIED: "אין הרשאה לשימוש במיקום. אפשר לאשר ב-Mac: הגדרות המערכת ← פרטיות ואבטחה ← שירותי מיקום ← מפות אופליין.",
+  err_LOCATION_UNAVAILABLE: "לא ניתן לאתר את המיקום כרגע. ב-Mac המיקום נקבע לפי רשתות Wi-Fi: כדאי לוודא שה-Wi-Fi ושירותי המיקום פועלים.",
+  textSizeHint: "ב-Mac ״לפי macOS״ הוא הגודל הרגיל.",
+  textSizeSystem: "לפי macOS",
+  accent_system: "לפי macOS",
+};
+const macEn: Partial<Record<I18nKey, string>> = {
+  myLocationHint: "From macOS Location Services",
+  err_LOCATION_DENIED: "Location access is not allowed. Enable it in System Settings → Privacy & Security → Location Services → MapsOffline.",
+  err_LOCATION_UNAVAILABLE: "Could not determine the location right now. A Mac locates itself by nearby Wi-Fi networks: make sure Wi-Fi and Location Services are on.",
+  textSizeHint: "On a Mac \"Like macOS\" is the normal size.",
+  textSizeSystem: "Like macOS",
+  accent_system: "Like macOS",
+};
+const macDicts: Record<string, Partial<Record<I18nKey, string>>> = { he: macHe, en: macEn };
+
+export function translate(lang: string, key: I18nKey, mac = IS_MAC): string {
+  return (mac ? (macDicts[lang]?.[key] ?? (dicts[lang] ? undefined : macHe[key])) : undefined) ?? dicts[lang]?.[key] ?? he[key] ?? key;
 }
 
 export function useT() {

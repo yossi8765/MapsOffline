@@ -196,7 +196,88 @@ mod imp {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+/// macOS: the system's own speech (`say`) with an installed Hebrew voice (Carmit, which ships with
+/// macOS; Siri voices are not offered to other programs). A new sentence stops the one still
+/// being spoken.
+#[cfg(target_os = "macos")]
+mod imp {
+    use std::process::{Child, Command, Stdio};
+
+    /// `(name, language)` of every installed voice, from `say -v ?`
+    /// ("Carmit              he_IL    # שלום, שמי כרמית.").
+    fn installed() -> Vec<(String, String)> {
+        let Ok(out) = Command::new("/usr/bin/say").args(["-v", "?"]).stderr(Stdio::null()).output() else { return Vec::new() };
+        String::from_utf8_lossy(&out.stdout).lines().filter_map(parse_voice).collect()
+    }
+
+    /// One `say -v ?` line: the name may hold spaces and a "(language)" part ("Eddy (English (UK))").
+    pub(super) fn parse_voice(line: &str) -> Option<(String, String)> {
+        let head = line.split(" #").next()?.trim_end();
+        let (name, lang) = head.rsplit_once(char::is_whitespace)?;
+        let lang = lang.trim();
+        if !lang.contains('_') {
+            return None;
+        }
+        Some((name.trim().to_string(), lang.replace('_', "-")))
+    }
+
+    fn hebrew() -> Option<String> {
+        installed().into_iter().find(|(_, l)| l.to_ascii_lowercase().starts_with("he")).map(|(n, _)| n)
+    }
+
+    pub struct Engine {
+        voice: String,
+        child: Option<Child>,
+    }
+    impl Engine {
+        pub fn new() -> anyhow::Result<Self> {
+            match hebrew() {
+                Some(voice) => Ok(Engine { voice, child: None }),
+                None => anyhow::bail!("no Hebrew voice (System Settings → Accessibility → Spoken Content → System voice → Manage Voices → Hebrew)"),
+            }
+        }
+        pub fn say(&mut self, t: &str) -> anyhow::Result<()> {
+            self.silence()?;
+            let child = Command::new("/usr/bin/say").args(["-v", &self.voice, "--", t]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+            self.child = Some(child);
+            Ok(())
+        }
+        pub fn silence(&mut self) -> anyhow::Result<()> {
+            if let Some(mut c) = self.child.take() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+            Ok(())
+        }
+    }
+    impl Drop for Engine {
+        fn drop(&mut self) {
+            let _ = self.silence();
+        }
+    }
+    pub fn voices() -> anyhow::Result<Vec<(String, String)>> {
+        let mut all = installed();
+        // the chosen (Hebrew) voice first, as on Windows
+        if let Some(i) = all.iter().position(|(_, l)| l.to_ascii_lowercase().starts_with("he")) {
+            let v = all.remove(i);
+            all.insert(0, v);
+        }
+        Ok(all)
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod mac_tests {
+    #[test]
+    fn parses_say_voice_lines() {
+        let p = super::imp::parse_voice;
+        assert_eq!(p("Carmit              he_IL    # שלום, שמי כרמית."), Some(("Carmit".into(), "he-IL".into())));
+        assert_eq!(p("Eddy (English (UK)) en_GB    # Hello! My name is Eddy."), Some(("Eddy (English (UK))".into(), "en-GB".into())));
+        assert_eq!(p("garbage"), None);
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod imp {
     pub struct Engine;
     impl Engine {

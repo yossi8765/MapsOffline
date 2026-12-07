@@ -3,6 +3,7 @@ import { Lightbulb, X } from "lucide-react";
 import { Icon } from "./Icon";
 import { useStore } from "../lib/store";
 import { useT, type I18nKey } from "../lib/i18n";
+import { keyLabelsIn } from "../lib/shortcuts";
 
 interface TipDef {
   id: string;
@@ -96,7 +97,7 @@ export function TeachingTip() {
         <Icon as={Lightbulb} size={18} className="text-accent mt-0.5 shrink-0" />
         <div className="flex-1 min-w-0">
           <div id="tt-title" className="font-semibold text-sm">
-            {t(tip.title)}
+            {keyLabelsIn(t(tip.title))}
           </div>
           <p className="text-sm text-muted mt-1">{t(tip.body)}</p>
           <div className="mt-3 flex justify-end">
