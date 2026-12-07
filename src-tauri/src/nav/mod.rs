@@ -331,7 +331,31 @@ pub(crate) mod gps {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+/// macOS: Core Location fixes. A Mac usually locates by Wi-Fi and gets a new fix only when it
+/// moves, so the newest one is returned even when it is not fresh (a missing fix would read as
+/// "location lost" after five ticks).
+#[cfg(target_os = "macos")]
+pub(crate) mod gps {
+    use super::Fix;
+    use std::time::Duration;
+
+    pub struct Gps {
+        c: crate::corelocation::Client,
+    }
+
+    impl Gps {
+        pub fn open() -> anyhow::Result<Self> {
+            Ok(Self { c: crate::corelocation::Client::start()? })
+        }
+
+        pub fn fix(&mut self) -> anyhow::Result<Fix> {
+            let r = self.c.wait(Duration::from_secs(3), Duration::from_secs(600), 0.0)?;
+            Ok(Fix { lon: r.lon, lat: r.lat, heading: r.heading, speed_mps: r.speed_mps, accuracy_m: r.accuracy_m })
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub(crate) mod gps {
     use super::Fix;
     pub struct Gps;

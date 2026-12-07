@@ -6,7 +6,7 @@ use std::path::Path;
 pub const MARGIN: u64 = 256 * 1024 * 1024;
 
 /// Bytes available to this user on the volume holding `dir` (the nearest existing ancestor is
-/// asked). `None` when unknown (other systems, or the call failed): callers then skip the check.
+/// asked). `None` when unknown (the call failed): callers then skip the check.
 pub fn free_bytes(dir: &Path) -> Option<u64> {
     let mut d = dir;
     while !d.exists() {
@@ -21,7 +21,18 @@ pub fn free_bytes(dir: &Path) -> Option<u64> {
         unsafe { GetDiskFreeSpaceExW(&path, Some(&mut avail), None, None) }.ok()?;
         Some(avail)
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(d.as_os_str().as_bytes()).ok()?;
+        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(path.as_ptr(), &mut st) } != 0 {
+            return None;
+        }
+        // f_bavail: blocks free for unprivileged users, in f_frsize units
+        Some((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         let _ = d;
         None

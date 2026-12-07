@@ -232,6 +232,7 @@ pub fn app_info() -> R<serde_json::Value> {
 /// The link the app was started with, once (later links arrive as the "open-link" event).
 #[tauri::command]
 pub fn take_pending_link() -> Option<String> {
+    crate::LINK_TAKEN.store(true, std::sync::atomic::Ordering::SeqCst);
     crate::PENDING_LINK.lock().take()
 }
 
