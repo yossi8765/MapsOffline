@@ -411,7 +411,7 @@ mod tests {
 
         std::fs::write(paths.component_file(c), &v1).unwrap();
         Manifest::record(&paths, c, Some("v1".into())).unwrap();
-        assert!(apply_chain(&paths, c, &[d2.clone()], "v3", &mut |_, _| true).is_err(), "a chain must start at the installed version");
+        assert!(apply_chain(&paths, c, std::slice::from_ref(&d2), "v3", &mut |_, _| true).is_err(), "a chain must start at the installed version");
         assert_eq!(std::fs::read(paths.component_file(c)).unwrap(), v1, "nothing replaced on failure");
         apply_chain(&paths, c, &[d1, d2], "v3", &mut |_, _| true).unwrap();
         assert_eq!(std::fs::read(paths.component_file(c)).unwrap(), v3);
