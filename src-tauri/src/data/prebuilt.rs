@@ -56,6 +56,10 @@ pub struct Latest {
     pub urls: std::collections::HashMap<String, String>,
     /// Where it comes from (shown in the progress line).
     pub source: &'static str,
+    /// Size of each file (choosing between a patch chain and the full file).
+    pub sizes: std::collections::HashMap<String, u64>,
+    /// Patches from earlier builds (`deltas.json`, delta.rs); empty when the release has none.
+    pub deltas: Vec<super::delta::IndexEntry>,
 }
 
 impl Latest {
@@ -77,9 +81,13 @@ fn latest_github(client: &reqwest::blocking::Client) -> anyhow::Result<Latest> {
     let version = rel["name"].as_str().and_then(|n| n.strip_prefix("mapsdata ")).ok_or_else(|| anyhow!("data release without a version"))?.trim().to_string();
     let mut urls = std::collections::HashMap::new();
     let mut sha256 = std::collections::HashMap::new();
+    let mut sizes = std::collections::HashMap::new();
     for a in rel["assets"].as_array().into_iter().flatten() {
         let (Some(name), Some(url)) = (a["name"].as_str(), a["browser_download_url"].as_str()) else { continue };
         urls.insert(name.to_string(), url.to_string());
+        if let Some(n) = a["size"].as_u64() {
+            sizes.insert(name.to_string(), n);
+        }
         if let Some(d) = a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")) {
             sha256.insert(name.to_string(), d.to_string());
         }
@@ -90,7 +98,23 @@ fn latest_github(client: &reqwest::blocking::Client) -> anyhow::Result<Latest> {
     let murl = urls.get("manifest.json").ok_or_else(|| anyhow!("data release without manifest.json"))?;
     let m = client.get(download::resolve(murl)).timeout(Duration::from_secs(15)).send()?.error_for_status()?;
     let manifest: Manifest = serde_json::from_slice(&m.bytes()?).context("package manifest")?;
-    Ok(Latest { version, age_days, manifest, sha256, urls, source: "GitHub" })
+    let deltas = urls.get(super::delta::INDEX_FILE).map(|u| delta_index(client, &download::resolve(u))).unwrap_or_default();
+    Ok(Latest { version, age_days, manifest, sha256, urls, source: "GitHub", sizes, deltas })
+}
+
+/// The release's patch list; a missing or damaged one only means "no patches".
+fn delta_index(client: &reqwest::blocking::Client, url: &str) -> Vec<super::delta::IndexEntry> {
+    let r = (|| -> anyhow::Result<super::delta::Index> {
+        let b = client.get(url).timeout(Duration::from_secs(15)).send()?.error_for_status()?.bytes()?;
+        Ok(serde_json::from_slice(&b)?)
+    })();
+    match r {
+        Ok(i) => i.deltas,
+        Err(e) => {
+            log::info!("no delta list: {e:#}");
+            Vec::new()
+        }
+    }
 }
 
 fn file_url(version: &str, name: &str) -> String {
@@ -127,23 +151,22 @@ fn latest_gitlab(client: &reqwest::blocking::Client) -> anyhow::Result<Latest> {
         .find(|p| p["name"].as_str() == Some(PACKAGE) && p["status"].as_str().is_none_or(|s| s == "default"))
         .ok_or_else(|| anyhow!("no published data package"))?;
     let version = p["version"].as_str().ok_or_else(|| anyhow!("package without version"))?.to_string();
-    let sha256 = p["id"]
+    let files: Vec<serde_json::Value> = p["id"]
         .as_i64()
         .and_then(|id| {
             let url = format!("{API}/{id}/package_files?per_page=100");
-            let list: Vec<serde_json::Value> = client.get(&url).timeout(Duration::from_secs(15)).send().ok()?.error_for_status().ok()?.json().ok()?;
-            Some(
-                list.iter()
-                    .filter_map(|f| Some((f["file_name"].as_str()?.to_string(), f["file_sha256"].as_str()?.to_string())))
-                    .collect::<std::collections::HashMap<_, _>>(),
-            )
+            client.get(&url).timeout(Duration::from_secs(15)).send().ok()?.error_for_status().ok()?.json().ok()
         })
         .unwrap_or_default();
+    let sha256: std::collections::HashMap<String, String> =
+        files.iter().filter_map(|f| Some((f["file_name"].as_str()?.to_string(), f["file_sha256"].as_str()?.to_string()))).collect();
+    let sizes: std::collections::HashMap<String, u64> = files.iter().filter_map(|f| Some((f["file_name"].as_str()?.to_string(), f["size"].as_u64()?))).collect();
     let created = p["created_at"].as_str().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok());
     let age_days = created.map(|c| (chrono::Utc::now() - c.with_timezone(&chrono::Utc)).num_days()).unwrap_or(i64::MAX);
     let m = client.get(file_url(&version, "manifest.json")).timeout(Duration::from_secs(15)).send()?.error_for_status()?;
     let manifest: Manifest = serde_json::from_slice(&m.bytes()?).context("package manifest")?;
-    Ok(Latest { version, age_days, manifest, sha256, urls: Default::default(), source: "GitLab" })
+    let deltas = if sizes.contains_key(super::delta::INDEX_FILE) { delta_index(client, &file_url(&version, super::delta::INDEX_FILE)) } else { Vec::new() };
+    Ok(Latest { version, age_days, manifest, sha256, urls: Default::default(), source: "GitLab", sizes, deltas })
 }
 
 /// The version of `c` this program would take from the package (compatible format, the kind of
@@ -242,6 +265,16 @@ fn install_one(paths: &DataPaths, l: &Latest, c: DataComponent, version: &str, e
             emit(DataProgress { component: c, phase, done: d, total: t, message });
             !cancel.is_cancelled_for(c)
         };
+        // a chain of weekly patches from the installed version, when it is clearly smaller
+        match try_delta(paths, l, c, version, &progress, cancel, import_lock) {
+            Ok(true) => {
+                log::info!("{c:?}: updated to {version} by patches from package {}", l.version);
+                emit(DataProgress { component: c, phase: ProgressPhase::Done, done: 1, total: 1, message: "עודכן בעדכון חלקי".into() });
+                return true;
+            }
+            Ok(false) => {}
+            Err(e) => log::warn!("{c:?}: delta update not used ({e:#}); downloading the whole file"),
+        }
         let r = (|| -> anyhow::Result<()> {
             download::ensure_fresh(&l.url(&file_name(c)), &file, &progress, cancel)?;
             if let Some(want) = l.sha256.get(&file_name(c)) {
@@ -274,6 +307,61 @@ fn install_one(paths: &DataPaths, l: &Latest, c: DataComponent, version: &str, e
     }
 }
 
+/// Patches cost at most this share of the full file, else the full file is downloaded.
+const DELTA_WORTH: f64 = 0.7;
+
+/// Update `c` through the release's patches; Ok(false) = no usable chain (download in full).
+fn try_delta(
+    paths: &DataPaths,
+    l: &Latest,
+    c: DataComponent,
+    version: &str,
+    progress: &(dyn Fn(ProgressPhase, u64, u64, &str) -> bool + Sync),
+    cancel: &Cancel,
+    import_lock: &parking_lot::Mutex<()>,
+) -> anyhow::Result<bool> {
+    let Some(installed) = Manifest::load(paths).entry(c).and_then(|e| e.version.clone()) else { return Ok(false) };
+    if !paths.component_file(c).exists() {
+        return Ok(false);
+    }
+    let Some(chain) = super::delta::chain(&l.deltas, c, &installed, version) else { return Ok(false) };
+    if chain.is_empty() {
+        return Ok(false);
+    }
+    let cost: u64 = chain.iter().map(|e| e.size).sum();
+    if let Some(full) = l.sizes.get(&file_name(c)) {
+        if cost as f64 > *full as f64 * DELTA_WORTH {
+            return Ok(false);
+        }
+    }
+    let mut files = Vec::new();
+    let r = (|| -> anyhow::Result<()> {
+        for e in &chain {
+            // names come from the release: only plain file names, kept inside downloads/
+            if e.file.contains(['/', '\\']) || e.file.contains("..") || !e.file.ends_with(".delta") {
+                bail!("bad delta file name {}", e.file);
+            }
+            let f = paths.downloads_dir().join(format!("prebuilt-{}", e.file));
+            files.push(f.clone());
+            let p = |phase: ProgressPhase, d: u64, t: u64, msg: &str| -> bool {
+                let msg = if phase == ProgressPhase::Downloading { format!("עדכון חלקי – {msg}") } else { msg.to_string() };
+                progress(phase, d, t, &msg)
+            };
+            download::ensure_fresh(&l.url(&e.file), &f, &p, cancel)?;
+            if let Some(want) = l.sha256.get(&e.file) {
+                download::check_digest::<sha2::Sha256>(&f, want)?;
+            }
+        }
+        let _one_import = import_lock.lock();
+        super::delta::apply_chain(paths, c, &files, version, &mut |d, t| progress(ProgressPhase::Processing, d, t, "מחיל עדכון חלקי"))
+    })();
+    for f in &files {
+        let _ = std::fs::remove_file(f);
+        let _ = std::fs::remove_file(download::meta_path(f));
+    }
+    r.map(|()| true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,7 +387,7 @@ mod tests {
         remote.set(DataComponent::Tiles, Some("20261101.pmtiles".into()));
         remote.set(DataComponent::Satellite, Some("s2cloudless-2025 z12".into()));
         remote.set(DataComponent::Terrain, Some("terrarium Sat, 02 Dec 2017 02:55:39 GMT".into())); // old DEM: not usable
-        let l = Latest { version: "2026-11-01".into(), age_days: 2, manifest: remote, sha256: Default::default(), urls: Default::default(), source: "GitLab" };
+        let l = Latest { version: "2026-11-01".into(), age_days: 2, manifest: remote, sha256: Default::default(), urls: Default::default(), source: "GitLab", sizes: Default::default(), deltas: Vec::new() };
         let all = [DataComponent::Routing, DataComponent::Transit, DataComponent::Geocode, DataComponent::Tiles, DataComponent::Satellite, DataComponent::Terrain];
         let got: Vec<DataComponent> = usable(&paths, &l, &all).into_iter().map(|x| x.0).collect();
         // satellite: the default settings ask for govmap, so the package's Sentinel-2 is skipped

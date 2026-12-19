@@ -196,16 +196,85 @@ fn antennas_planned(rs: &[Map<String, Value>]) -> Vec<ExtPoi> {
         .collect()
 }
 
-/// Bank branches (Bank of Israel). The columns are swapped: X = latitude, Y = longitude.
+/// Which bank a name belongs to ("בנק לאומי – סניף ירושלים" → "לאומי"), so that branches of
+/// different banks in one building are not taken for the same point. Checked in order: "מרכנתיל
+/// דיסקונט" before "דיסקונט", and the bank of Jerusalem only by its full name.
+pub fn bank_key(name: &str) -> Option<&'static str> {
+    const KEYS: [(&str, &str); 26] = [
+        ("פועלי אגודת", "פאגי"),
+        ("פאגי", "פאגי"),
+        ("פאג\"י", "פאגי"),
+        ("מרכנתיל", "מרכנתיל"),
+        ("mercantile", "מרכנתיל"),
+        ("דיסקונט", "דיסקונט"),
+        ("discount", "דיסקונט"),
+        ("לאומי", "לאומי"),
+        ("leumi", "לאומי"),
+        ("הפועלים", "הפועלים"),
+        ("hapoalim", "הפועלים"),
+        ("מזרחי", "מזרחי"),
+        ("טפחות", "מזרחי"),
+        ("mizrahi", "מזרחי"),
+        ("הבינלאומי", "הבינלאומי"),
+        ("first international", "הבינלאומי"),
+        ("אוצר החייל", "אוצר החייל"),
+        ("otsar", "אוצר החייל"),
+        ("יהב", "יהב"),
+        ("yahav", "יהב"),
+        ("מסד", "מסד"),
+        ("massad", "מסד"),
+        ("יו-בנק", "יו-בנק"),
+        ("u-bank", "יו-בנק"),
+        ("בנק ירושלים", "ירושלים"),
+        ("bank of jerusalem", "ירושלים"),
+    ];
+    let n = name.to_lowercase();
+    KEYS.iter().find(|(k, _)| n.contains(k)).map(|(_, v)| *v)
+}
+
+/// Bank branches (Bank of Israel, updated every few days). The columns are swapped: X = latitude,
+/// Y = longitude. Digital branches and back offices have no counter to walk into.
 fn banks(rs: &[Map<String, Value>]) -> Vec<ExtPoi> {
     rs.iter()
         .filter(|r| s(r, "Close_Date").is_empty())
+        .filter(|r| !s(r, "Branch_Type").contains("דיגיטלי"))
+        .filter(|r| !matches!(s(r, "Bank_Name"), n if n.contains("סליקה") || n.contains("שירותי בנק אוטומטיים")))
         .filter_map(|r| {
             let (lat, lon) = (num(r, "X_Coordinate")?, num(r, "Y_Coordinate")?);
-            in_israel(lon, lat).then(|| {
-                let bank = s(r, "Bank_Name").trim_end_matches("בע\"מ").trim();
-                ExtPoi { name: format!("{bank} – סניף {}", s(r, "Branch_Name")), cat: "bank", lon, lat, info: None }
-            })
+            if !in_israel(lon, lat) {
+                return None;
+            }
+            let bank = s(r, "Bank_Name").trim_end_matches("בע\"מ").trim();
+            let branch = s(r, "Branch_Name");
+            let mut extra: Vec<String> = Vec::new();
+            if let Some(code) = num(r, "Branch_Code") {
+                extra.push(format!("מספר סניף {code:.0}"));
+            }
+            // "יום ו" = the weekday the branch is closed
+            let closed = s(r, "day_closed");
+            if !closed.is_empty() {
+                extra.push(format!("סגור ב{closed}'"));
+            }
+            match s(r, "Handicap_Access") {
+                "כן" => extra.push("נגיש לבעלי מוגבלויות".into()),
+                "לא" => extra.push("לא נגיש לבעלי מוגבלויות".into()),
+                _ => {}
+            }
+            // "בנין דוד 23 ללא" – the register pads some addresses with "ללא" (= no PO box)
+            // and some with a stray 7-digit postal code ("ישמח ישראל 1 5832105")
+            let addr = s(r, "Branch_Address").trim_end_matches("ללא").trim();
+            let addr = match addr.rsplit_once(' ') {
+                Some((head, tail)) if tail.len() >= 6 && tail.bytes().all(|b| b.is_ascii_digit()) => head.trim(),
+                _ => addr,
+            };
+            let info = PoiInfo {
+                brand: Some(bank.to_string()),
+                phone: Some(s(r, "Telephone").to_string()).filter(|p| !p.is_empty()),
+                address: address_in(addr, s(r, "City")),
+                extra: (!extra.is_empty()).then(|| extra.join(" · ")),
+                ..Default::default()
+            };
+            Some(ExtPoi { name: format!("{bank} – סניף {branch}"), cat: "bank", lon, lat, info: Some(info) })
         })
         .collect()
 }
@@ -411,6 +480,22 @@ mod tests {
         assert_eq!(b.len(), 1);
         assert_eq!(b[0].name, "בנק יהב לעובדי המדינה – סניף עפולה");
         assert!((b[0].lon - 35.294).abs() < 0.001 && (b[0].lat - 32.6035).abs() < 0.001);
+
+        let b = banks(&[
+            rec(json!({"Bank_Name": "בנק ירושלים בע\"מ", "Branch_Name": "ביתר עילית", "Branch_Code": 41, "Branch_Address": "ישמח ישראל 1 5832105", "City": "ביתר עילית", "Telephone": "076-8095041", "Handicap_Access": "כן", "day_closed": "יום ו", "Branch_Type": "מיוחד", "Close_Date": "", "X_Coordinate": 31.700469, "Y_Coordinate": 35.107633})),
+            rec(json!({"Bank_Name": "בנק לאומי לישראל בע\"מ", "Branch_Name": "דיגיטלי", "Branch_Type": "סניף דיגיטלי", "Close_Date": "", "X_Coordinate": 32.0, "Y_Coordinate": 34.8})),
+        ]);
+        assert_eq!(b.len(), 1, "digital branches are skipped");
+        let i = b[0].info.as_ref().unwrap();
+        assert_eq!(i.address.as_deref(), Some("ישמח ישראל 1, ביתר עילית"));
+        assert_eq!(i.phone.as_deref(), Some("076-8095041"));
+        assert_eq!(i.extra.as_deref(), Some("מספר סניף 41 · סגור ביום ו' · נגיש לבעלי מוגבלויות"));
+
+        assert_eq!(bank_key("בנק מרכנתיל דיסקונט – סניף ביתר עילית"), Some("מרכנתיל"));
+        assert_eq!(bank_key("בנק לאומי – סניף ירושלים"), Some("לאומי"));
+        assert_eq!(bank_key("בנק ירושלים – סניף ביתר עילית"), Some("ירושלים"));
+        assert_eq!(bank_key("Bank Hapoalim"), Some("הפועלים"));
+        assert_eq!(bank_key("כספומט"), None);
 
         let e = education(&[rec(json!({"TEUR_STATUS": "פעיל", "RAMAT_DIYUK_MIKUM": "גבוהה מאוד", "TEUR_TAT_SUG_MISGERET": "גן ילדים", "SHEM_MOSAD": "גן רימון", "X": 196066, "Y": 665919}))]);
         assert_eq!(e[0].cat, "kindergarten");

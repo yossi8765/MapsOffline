@@ -1420,18 +1420,34 @@ pub fn build_at(
         }
         // open-data points: skip those OSM already has (same category, neighbouring ~100 m cell)
         let cell = |lon: f64, lat: f64| ((lon * 1000.0).floor() as i64, (lat * 1000.0).floor() as i64);
-        let mut osm_cells: FxHashMap<(u32, i64, i64), usize> = FxHashMap::default();
+        let mut osm_cells: FxHashMap<(u32, i64, i64), Vec<usize>> = FxHashMap::default();
         for (i, f) in list.iter().enumerate() {
             let (x, y) = cell(f.lon, f.lat);
-            osm_cells.entry((f.cat, x, y)).or_insert(i);
+            osm_cells.entry((f.cat, x, y)).or_default().push(i);
         }
+        // Register records are distinct entries (several banks share a building, a register lists
+        // each kindergarten of a complex): only an identical name in the same ~100 m is a repeat.
+        let mut ext_seen: FxHashSet<(u32, String, i64, i64)> = FxHashSet::default();
         let (mut n_extra, mut n_enriched) = (0usize, 0usize);
         for e in extra {
             let cat = st.strs.id(e.cat);
             let (x, y) = cell(e.lon, e.lat);
+            if !ext_seen.insert((cat, canon(&e.name), x, y)) {
+                continue;
+            }
             // antennas: every registered site counts (several operators often share a roof)
             let own_sites = e.cat.starts_with("antenna");
-            let near = if own_sites { None } else { (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (dx, dy))).find_map(|(dx, dy)| osm_cells.get(&(cat, x + dx, y + dy)).copied()) };
+            // banks: an OSM bank nearby is the same branch only if it is not another bank's
+            let ext_bank = (e.cat == "bank").then(|| super::datagov::bank_key(&e.name)).flatten();
+            let same = |i: usize| match ext_bank {
+                Some(k) => super::datagov::bank_key(list[i].names.primary()).is_none_or(|o| o == k),
+                None => true,
+            };
+            let near = if own_sites {
+                None
+            } else {
+                (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (dx, dy))).find_map(|(dx, dy)| osm_cells.get(&(cat, x + dx, y + dy)).and_then(|v| v.iter().copied().find(|&i| same(i))))
+            };
             if let Some(i) = near {
                 // OSM has it: the register only fills in what OSM lacks (brand, phone, address)
                 if let Some(info) = &e.info {
@@ -1447,7 +1463,6 @@ pub fn build_at(
                 }
                 continue;
             }
-            osm_cells.insert((cat, x, y), list.len());
             let names = Names { he: e.name.clone(), ..Default::default() };
             let info = e.info.clone().unwrap_or_default();
             let mut alt: Vec<String> = [&info.brand, &info.operator].into_iter().flatten().cloned().collect();

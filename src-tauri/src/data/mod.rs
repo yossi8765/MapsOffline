@@ -11,6 +11,7 @@ pub mod minyanim;
 pub mod obf_import;
 pub mod orthophoto;
 pub mod osmdiff;
+pub mod delta;
 pub mod prebuilt;
 pub mod regions;
 pub mod package;

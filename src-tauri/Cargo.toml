@@ -1,6 +1,6 @@
 [package]
 name = "mapsoffline"
-version = "2.0.17"
+version = "2.0.18"
 description = "MapsOffline - offline navigation and maps for Israel"
 authors = ["MapsOffline"]
 edition = "2021"
@@ -64,6 +64,9 @@ jpeg-encoder = "0.6"
 # In-app update: Ed25519 signature of the release checksum list + SHA-256 of the download.
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 sha2 = "0.10"
+# Delta updates of the ready-made data: binary patches made with the installed file as the
+# reference ("patch-from"), so a weekly update downloads only what changed (data/delta.rs).
+zstd = { version = "0.13", default-features = false }
 
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 chrono-tz = { version = "0.10", features = ["filter-by-regex"] }

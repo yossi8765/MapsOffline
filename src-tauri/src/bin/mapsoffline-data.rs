@@ -83,6 +83,10 @@ enum Cmd {
     },
     /// The newest ready-made data package and which components this data folder would take from it
     Prebuilt,
+    /// Delta updates (data/delta.rs): `delta make <old.mapsdata> <new.mapsdata> <component> <out.delta>`,
+    /// `delta apply <component> <target-version> <a.delta> [b.delta …]` (into --dir),
+    /// `delta publish <prev-dir> <out-dir> [keep]` (the weekly build: patches + deltas.json)
+    Delta { action: String, args: Vec<String> },
     /// Ask the servers whether newer data is available (no download)
     Check,
     /// Bring the local OSM extract up to date – daily Geofabrik diffs when possible – without rebuilding
@@ -471,6 +475,38 @@ fn main() -> anyhow::Result<()> {
                 "wouldInstall": usable,
             });
             println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Cmd::Delta { action, args } => {
+            let comp = |s: &str| -> anyhow::Result<DataComponent> { serde_json::from_value(serde_json::Value::String(s.to_string())).map_err(|_| anyhow::anyhow!("unknown component {s}")) };
+            match (action.as_str(), args.as_slice()) {
+                ("make", [old, new, c, out]) => {
+                    let t = std::time::Instant::now();
+                    match data::delta::make_from_packages(std::path::Path::new(old), std::path::Path::new(new), comp(c)?, std::path::Path::new(out), 19)? {
+                        Some(i) => println!(
+                            "{} -> {}: {:.1} MB -> delta {:.2} MB in {:.1} s",
+                            i.base_version,
+                            i.target_version,
+                            i.target_size as f64 / 1e6,
+                            std::fs::metadata(out)?.len() as f64 / 1e6,
+                            t.elapsed().as_secs_f64()
+                        ),
+                        None => println!("same version: no delta"),
+                    }
+                }
+                ("apply", [c, target, files @ ..]) if !files.is_empty() => {
+                    let files: Vec<std::path::PathBuf> = files.iter().map(std::path::PathBuf::from).collect();
+                    let t = std::time::Instant::now();
+                    data::delta::apply_chain(&paths, comp(c)?, &files, target, &mut |_, _| true)?;
+                    println!("{c} is now {target} ({:.1} s)", t.elapsed().as_secs_f64());
+                }
+                ("publish", [prev, out, rest @ ..]) => {
+                    let keep = rest.first().and_then(|k| k.parse().ok()).unwrap_or(4);
+                    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+                    let idx = data::delta::publish(std::path::Path::new(prev), std::path::Path::new(out), &today, keep, 0.6, &|l| println!("{l}"))?;
+                    println!("{} deltas listed", idx.deltas.len());
+                }
+                _ => anyhow::bail!("usage: delta make <old> <new> <component> <out> | delta apply <component> <version> <files…> | delta publish <prev-dir> <out-dir> [keep]"),
+            }
         }
         Cmd::Export { dest, only } => {
             let only = only

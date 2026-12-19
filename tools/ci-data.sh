@@ -113,8 +113,23 @@ if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
     echo "WARNING: the Mapsforge map could not be downloaded"
     rm -f "$OUT/israel.map"
   fi
+  # Delta updates (src-tauri/src/data/delta.rs): patches from last week's packages (and the
+  # earlier weeks' patches that chain on to this week's versions), listed in deltas.json, so an
+  # app one to a few weeks behind downloads only what changed. Never holds back the release.
+  PREV="$ROOT/ci-prev"
+  rm -rf "$PREV" && mkdir -p "$PREV"
+  pats=(-p manifest.json -p deltas.json -p '*.delta')
+  for c in tiles world satellite terrain routing geocode transit trails minyanim kohanim; do pats+=(-p "$c.mapsdata"); done
+  if gh release download "$REL" -D "$PREV" --clobber "${pats[@]}" 2>/dev/null || [ -f "$PREV/manifest.json" ]; then
+    echo "== delta updates against the previous release"
+    "$BIN" --dir "$D" delta publish "$PREV" "$OUT" 4 || { echo "::warning::delta updates failed"; rm -f "$OUT"/*.delta "$OUT/deltas.json"; }
+  else
+    echo "no previous release: no delta updates"
+  fi
+  rm -rf "$PREV"
   gh release delete "$REL" --yes --cleanup-tag 2>/dev/null || true
   files=("$OUT"/*.mapsdata)
+  for f in "$OUT"/*.delta "$OUT/deltas.json"; do [ -f "$f" ] && files+=("$f"); done
   [ -f "$OUT/all/$ALL_FILE" ] && files+=("$OUT/all/$ALL_FILE")
   [ -f "$OUT/israel.map" ] && files+=("$OUT/israel.map")
   [ -f "$OUT/all/$A44" ] && files+=("$OUT/all/$A44")
