@@ -57,6 +57,19 @@ if [ "${GITHUB_ACTIONS:-}" = "true" ] && ! curl -fsSI -m 20 -o /dev/null https:/
     || echo "::warning::no osm-source release either"
   ls -la "$PBF" 2>/dev/null || true
 fi
+# The same for the Ministry of Transport's timetable (2026-12-20: connections timed out, so no
+# transit and nothing was published): a complete local copy is used when the server is unreachable.
+GTFS_OK=0
+for _ in 1 2 3; do
+  curl -fsSI -m 30 -o /dev/null https://gtfs.mot.gov.il/gtfsfiles/israel-public-transportation.zip && { GTFS_OK=1; break; }
+  sleep 10
+done
+if [ "${GITHUB_ACTIONS:-}" = "true" ] && [ "$GTFS_OK" = 0 ]; then
+  echo "::warning::gtfs.mot.gov.il unreachable; using the timetable of the osm-source release"
+  gh release download osm-source -D "$D/downloads" --clobber \
+    -p israel-public-transportation.zip -p israel-public-transportation.zip.meta.json \
+    || echo "::warning::no mirrored timetable either"
+fi
 
 echo '{"satelliteSource":"sentinel","satelliteQuality":"low","usePrebuiltData":false}' > "$D/settings.json"
 
@@ -102,6 +115,15 @@ if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
   for c in tiles routing geocode transit; do
     [ -f "$OUT/$c.mapsdata" ] || { echo "::error::$c was not built; keeping the published release"; exit 1; }
   done
+  # Never go back in time: a mirrored source may be older than what is already published
+  # (2026-12-20: the OSM mirror was of 23/11, the published data of 12/12).
+  if gh release view "$REL" > /dev/null 2>&1; then
+    rm -rf "$ROOT/ci-pub" && mkdir -p "$ROOT/ci-pub"
+    gh release download "$REL" -D "$ROOT/ci-pub" --clobber -p manifest.json \
+      || { echo "::error::cannot read the published manifest; keeping the published release"; exit 1; }
+    python3 tools/ci-check-newer.py "$ROOT/ci-pub/manifest.json" "$OUT/manifest.json" \
+      || { echo "::error::the new data is older than the published data; keeping the published release"; exit 1; }
+  fi
   echo "== GitHub release $REL (mapsdata $VERSION)"
   # the Android 4.4 app (separate repository): its Mapsforge map, mirrored here (some content
   # filters block download.mapsforge.org), and all its data in one file for phones without internet
