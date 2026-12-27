@@ -4,7 +4,8 @@ import { api, apiX, type DataProgress, type SystemAccent } from "./lib/api";
 import { useTauriEvent } from "./lib/useTauriEvent";
 import { resolveTheme, useStore } from "./lib/store";
 import { isRtl, translate } from "./lib/i18n";
-import { isBrowserKey, matchShortcut } from "./lib/shortcuts";
+import { isBrowserKey, IS_MAC, matchShortcut } from "./lib/shortcuts";
+import { runMenuAction, setAppMenu } from "./lib/macMenu";
 import { exitFullscreen, isFullscreenNow } from "./lib/fullscreen";
 import { askConfirm } from "./lib/format";
 import { MapView } from "./components/MapView";
@@ -195,6 +196,12 @@ export default function App() {
     document.addEventListener("contextmenu", onMenu);
     return () => document.removeEventListener("contextmenu", onMenu);
   }, []);
+
+  // macOS: the menu bar in the app's language; its items run like the keyboard shortcuts
+  useEffect(() => {
+    if (IS_MAC) void setAppMenu(lang).catch(() => undefined);
+  }, [lang]);
+  useTauriEvent<string>("menu-action", (id) => runMenuAction(id, useStore.getState()), IS_MAC);
 
   // global shortcuts (lib/shortcuts.ts – the same table the shortcuts dialog shows)
   useEffect(() => {

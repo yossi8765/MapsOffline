@@ -184,14 +184,20 @@ pub(crate) fn ensure_cli(
         .context("GitHub release lookup failed")?
         .json()?;
     let assets = rel["assets"].as_array().ok_or_else(|| anyhow!("no assets in release"))?;
+    // the release's build for this system (Mac: darwin_arm64 / darwin_x86_64, both zips)
+    let (asset, bin_name) = if cfg!(target_os = "macos") {
+        (if cfg!(target_arch = "aarch64") { "darwin_arm64.zip" } else { "darwin_x86_64.zip" }, "pmtiles")
+    } else {
+        ("windows_x86_64.zip", "pmtiles.exe")
+    };
     let url = assets
         .iter()
-        .find(|a| a["name"].as_str().is_some_and(|n| n.to_lowercase().ends_with("windows_x86_64.zip")))
+        .find(|a| a["name"].as_str().is_some_and(|n| n.to_lowercase().ends_with(asset)))
         .and_then(|a| a["browser_download_url"].as_str())
-        .ok_or_else(|| anyhow!("no windows_x86_64.zip asset in latest go-pmtiles release"))?
+        .ok_or_else(|| anyhow!("no {asset} asset in latest go-pmtiles release"))?
         .to_string();
     log::info!("pmtiles CLI release {} -> {url}", rel["tag_name"]);
-    let zip_path = paths.downloads_dir().join("go-pmtiles_windows_x86_64.zip");
+    let zip_path = paths.downloads_dir().join(format!("go-pmtiles_{asset}"));
     download::ensure_fresh(&url, &zip_path, progress, cancel)?;
     let f = std::fs::File::open(&zip_path)?;
     let mut z = zip::ZipArchive::new(f)?;
@@ -199,12 +205,17 @@ pub(crate) fn ensure_cli(
     for i in 0..z.len() {
         let mut e = z.by_index(i)?;
         let name = e.name().to_lowercase();
-        if name.ends_with("pmtiles.exe") {
-            let tmp = exe.with_extension("exe.tmp");
+        if name == bin_name || name.ends_with(&format!("/{bin_name}")) {
+            let tmp = exe.with_extension("tmp");
             let mut out = std::fs::File::create(&tmp)?;
             std::io::copy(&mut e, &mut out)?;
             out.flush()?;
             drop(out);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+            }
             atomic_replace(&exe, &tmp)?;
             found = true;
             break;
@@ -216,7 +227,7 @@ pub(crate) fn ensure_cli(
     let _ = std::fs::remove_file(&zip_path);
     let _ = std::fs::remove_file(download::meta_path(&zip_path));
     if !found {
-        bail!("pmtiles.exe not found inside {}", zip_path.display());
+        bail!("{bin_name} not found inside {}", zip_path.display());
     }
     Ok(())
 }
@@ -251,7 +262,7 @@ pub(crate) fn run_extract(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    let mut child = cmd.spawn().context("failed to start pmtiles.exe")?;
+    let mut child = cmd.spawn().context("failed to start the pmtiles tool")?;
 
     let (tx, rx) = mpsc::channel::<String>();
     let mut readers = Vec::new();

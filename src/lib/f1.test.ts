@@ -1,7 +1,7 @@
 // Pure helpers added in the F1 (look / UX / accessibility) stream.
 import { describe, expect, it } from "vitest";
 import { fold, matchesAll, matchRank } from "./text";
-import { isBrowserKey, matchShortcut, SHORTCUTS, shortcutHint, shortcutRows } from "./shortcuts";
+import { isBrowserKey, keyLabel, keyLabelsIn, matchShortcut, SHORTCUTS, shortcutHint, shortcutRows } from "./shortcuts";
 import { CREDITS } from "./credits";
 import { guessAddressColumn, guessDelimiter, parseCsv, toCsv } from "./csv";
 import { encodeQr, qrPath } from "./qr";
@@ -61,8 +61,11 @@ describe("shortcuts table", () => {
     expect(isBrowserKey(key("KeyR", { ctrlKey: true }))).toBe(false); // new route
   });
   it("no two shortcuts share the same key combination", () => {
-    const combos = SHORTCUTS.filter((s) => !s.displayOnly).flatMap((s) => s.codes.map((c) => `${s.ctrl ? "C" : ""}${s.shift ? "S" : ""}${c}`));
-    expect(new Set(combos).size).toBe(combos.length);
+    for (const mac of [false, true]) {
+      const on = SHORTCUTS.filter((s) => !s.displayOnly && !(mac ? s.notMac : s.macOnly));
+      const combos = on.flatMap((s) => s.codes.map((c) => `${s.ctrl ? "C" : ""}${mac && s.macCtrl ? "K" : ""}${s.shift ? "S" : ""}${c}`));
+      expect(new Set(combos).size).toBe(combos.length);
+    }
   });
   it("the dialog rows merge keys per label and every label is translated", () => {
     const rows = shortcutRows();
@@ -73,6 +76,39 @@ describe("shortcuts table", () => {
       expect(translate("en", r.label)).not.toBe(r.label);
     }
     expect(shortcutHint("palette")).toBe("Ctrl+K");
+  });
+  it("on a Mac ⌘ is the command key and keys are shown the Mac way", () => {
+    expect(matchShortcut(key("KeyK", { metaKey: true }), false, true)?.id).toBe("palette");
+    expect(matchShortcut(key("KeyK", { ctrlKey: true }), false, true)).toBeUndefined();
+    expect(matchShortcut(key("KeyK", { metaKey: true }), false, false)).toBeUndefined();
+    expect(matchShortcut(key("KeyD", { metaKey: true, shiftKey: true }), true, true)?.id).toBe("data");
+    expect(matchShortcut(key("KeyF", { metaKey: true }), true, true)?.id).toBe("search");
+    expect(matchShortcut(key("KeyF", { metaKey: true, ctrlKey: true }), false, true)?.id).toBe("fullscreenMac");
+    // ⌘H stays the system's "hide"; history is ⌘Y
+    expect(matchShortcut(key("KeyH", { metaKey: true }), false, true)).toBeUndefined();
+    expect(matchShortcut(key("KeyY", { metaKey: true }), false, true)?.id).toBe("historyMac");
+    expect(matchShortcut(key("KeyY", { ctrlKey: true }), false, false)).toBeUndefined();
+    expect(matchShortcut(key("F11"), false, true)).toBeUndefined();
+    expect(matchShortcut(key("KeyL"), false, true)?.id).toBe("locate");
+    expect(isBrowserKey(key("KeyR", { metaKey: true, shiftKey: true }), true)).toBe(true);
+    expect(isBrowserKey(key("BracketLeft", { metaKey: true }), true)).toBe(true);
+    expect(isBrowserKey(key("KeyR", { metaKey: true }), true)).toBe(false);
+    expect(keyLabel("Ctrl+Shift+D", true)).toBe("⇧⌘D");
+    expect(keyLabel("Ctrl+K", true)).toBe("⌘K");
+    expect(keyLabel("Ctrl+K", false)).toBe("Ctrl+K");
+    expect(shortcutHint("palette", true)).toBe("⌘K");
+    expect(shortcutHint("history", true)).toBe("⌘Y");
+    expect(shortcutRows(true).find((r) => r.label === "shortcutSearch")?.keys).toEqual(["⌘F", "/"]);
+    expect(shortcutRows(true).find((r) => r.label === "shortcutFullscreen")?.keys).toEqual(["⌃⌘F"]);
+    expect(keyLabelsIn("Ctrl+K: הכול במקום אחד", true)).toBe("⌘K: הכול במקום אחד");
+    expect(keyLabelsIn("Ctrl+K: x", false)).toBe("Ctrl+K: x");
+  });
+  it("on a Mac no text sends the user to Windows", () => {
+    for (const lang of ["he", "en", "ar"])
+      for (const k of ["myLocationHint", "err_LOCATION_DENIED", "accent_system", "textSizeSystem", "textSizeHint"] as I18nKey[]) {
+        expect(translate(lang, k, true)).not.toMatch(/Windows/);
+      }
+    expect(translate("he", "myLocationHint", false)).toMatch(/Windows/);
   });
 });
 
@@ -134,5 +170,18 @@ describe("qr", () => {
   });
   it("encodes UTF-8 (Hebrew labels in geo: links)", () => {
     expect(() => encodeQr("geo:32.07,34.77?q=הרצל 12")).not.toThrow();
+  });
+});
+
+describe("macOS menu", () => {
+  it("every menu item is a shortcut with a run and a label in each language", async () => {
+    const { MENU_ACTION_IDS, menuLabels } = await import("./macMenu");
+    for (const id of MENU_ACTION_IDS) expect(SHORTCUTS.find((s) => s.id === id)?.run, id).toBeTypeOf("function");
+    for (const lang of ["he", "en"]) {
+      const l = menuLabels(lang);
+      for (const k of [...MENU_ACTION_IDS, "appName", "edit", "map", "view", "window", "helpMenu", "quit"]) expect(l[k], `${lang}:${k}`).toBeTruthy();
+    }
+    expect(menuLabels("he").edit).toBe("עריכה");
+    expect(menuLabels("he").settings).toBe("הגדרות…");
   });
 });

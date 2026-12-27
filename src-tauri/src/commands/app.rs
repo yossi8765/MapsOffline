@@ -229,9 +229,20 @@ pub fn app_info() -> R<serde_json::Value> {
     }))
 }
 
+/// macOS: the menu bar in the app's language (labels from the webview's i18n). Elsewhere a no-op.
+#[tauri::command]
+pub fn set_app_menu(app: AppHandle, labels: std::collections::HashMap<String, String>) -> R<()> {
+    #[cfg(target_os = "macos")]
+    crate::mac_menu::set(&app, &labels).map_err(err)?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, labels);
+    Ok(())
+}
+
 /// The link the app was started with, once (later links arrive as the "open-link" event).
 #[tauri::command]
 pub fn take_pending_link() -> Option<String> {
+    crate::LINK_TAKEN.store(true, std::sync::atomic::Ordering::SeqCst);
     crate::PENDING_LINK.lock().take()
 }
 

@@ -1,5 +1,5 @@
-//! Windows integration and small runtime services: the system accent colour and text scale
-//! (Fluent look), an online check that does not trust `navigator.onLine`, and the bounded
+//! Windows / macOS integration and small runtime services: the system accent colour and text
+//! scale (Fluent look), an online check that does not trust `navigator.onLine`, and the bounded
 //! worker pools behind the custom URI schemes.
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, OnceLock};
@@ -44,13 +44,35 @@ mod win {
     }
 }
 
-/// The Windows accent colours, or `None` (other systems, or WinRT unavailable).
+/// macOS: System Settings → Appearance → Accent colour (`NSColor.controlAccentColor`). Windows
+/// derives lighter / darker shades itself; here they are mixed with white / black.
+#[cfg(target_os = "macos")]
+mod mac {
+    use objc2_app_kit::{NSColor, NSColorSpace};
+
+    fn mix(c: [f64; 3], with: f64, t: f64) -> String {
+        let ch = |v: f64| ((v + (with - v) * t).clamp(0.0, 1.0) * 255.0).round() as u8;
+        format!("#{:02x}{:02x}{:02x}", ch(c[0]), ch(c[1]), ch(c[2]))
+    }
+
+    pub fn accent() -> Option<super::SystemAccent> {
+        let c = NSColor::controlAccentColor().colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())?;
+        let rgb = [c.redComponent(), c.greenComponent(), c.blueComponent()];
+        Some(super::SystemAccent { accent: mix(rgb, 0.0, 0.0), light1: mix(rgb, 1.0, 0.3), light2: mix(rgb, 1.0, 0.5), dark1: mix(rgb, 0.0, 0.2) })
+    }
+}
+
+/// The system accent colours (Windows, macOS), or `None` (other systems, or unavailable).
 pub fn accent() -> Option<SystemAccent> {
     #[cfg(windows)]
     {
         win::accent()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        mac::accent()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         None
     }

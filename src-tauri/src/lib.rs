@@ -10,6 +10,10 @@ pub mod logging;
 pub mod geo;
 #[cfg(target_os = "linux")]
 pub mod geoclue;
+#[cfg(target_os = "macos")]
+pub mod corelocation;
+#[cfg(target_os = "macos")]
+pub mod mac_menu;
 pub mod geocode;
 pub mod history;
 pub mod location;
@@ -131,6 +135,34 @@ pub fn run() {
             }
             // a link that started the app waits until the webview asks for it (take_pending_link)
             *PENDING_LINK.lock() = link_arg(&std::env::args().collect::<Vec<_>>());
+            // macOS hands links over as Apple Events, not on the command line: the one that
+            // started the app waits like a command-line link, later ones go to the open window.
+            #[cfg(target_os = "macos")]
+            mac_menu::install_handler(app.handle());
+            #[cfg(target_os = "macos")]
+            {
+                use tauri::{Emitter, Manager};
+                use tauri_plugin_deep_link::DeepLinkExt;
+                let first = |urls: &[tauri::Url]| urls.iter().map(|u| u.to_string()).find(|u| link_arg(&[String::new(), u.clone()]).is_some());
+                if let Some(u) = app.deep_link().get_current().ok().flatten().and_then(|v| first(&v)) {
+                    *PENDING_LINK.lock() = Some(u);
+                }
+                let handle = app.handle().clone();
+                app.deep_link().on_open_url(move |ev| {
+                    if let Some(u) = first(&ev.urls()) {
+                        // the link that launched the app arrives here too, before the page is up
+                        if !LINK_TAKEN.load(std::sync::atomic::Ordering::SeqCst) {
+                            *PENDING_LINK.lock() = Some(u);
+                            return;
+                        }
+                        if let Some(w) = handle.get_webview_window("main") {
+                            let _ = w.unminimize();
+                            let _ = w.set_focus();
+                        }
+                        let _ = handle.emit("open-link", u);
+                    }
+                });
+            }
             system::watch_accent(app.handle().clone());
             Ok(())
         })
@@ -171,6 +203,7 @@ pub fn run() {
             commands::app::settings_set,
             commands::app::app_info,
             commands::app::take_pending_link,
+            commands::app::set_app_menu,
             commands::app::logs_dir,
             commands::app::history_list,
             commands::app::history_add,
@@ -274,6 +307,8 @@ pub fn allow_asset_dir(app: &tauri::AppHandle, dir: &std::path::Path) {
 
 /// Link that started the app (first instance), handed to the webview once it is ready.
 pub(crate) static PENDING_LINK: parking_lot::Mutex<Option<String>> = parking_lot::Mutex::new(None);
+/// The webview has asked for the start link (it listens for `open-link` from then on).
+pub(crate) static LINK_TAKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The first `mapsoffline:` or `geo:` argument of a command line.
 fn link_arg(argv: &[String]) -> Option<String> {

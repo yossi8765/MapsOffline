@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- macOS only: merged by the Tauri bundler into the app's Info.plist. Without the location
+     texts Core Location never shows its permission question and "my location" stays empty. -->
+<plist version="1.0">
+<dict>
+  <key>NSLocationUsageDescription</key>
+  <string>מפות אופליין משתמשת במיקום כדי להראות היכן אתם נמצאים במפה ולנווט. המיקום נשאר במחשב.</string>
+  <key>NSLocationWhenInUseUsageDescription</key>
+  <string>מפות אופליין משתמשת במיקום כדי להראות היכן אתם נמצאים במפה ולנווט. המיקום נשאר במחשב.</string>
+  <!-- system texts (menus, dialogs, permission questions) in Hebrew when the Mac is set to Hebrew -->
+  <key>CFBundleDevelopmentRegion</key>
+  <string>he</string>
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>he</string>
+    <string>en</string>
+    <string>ar</string>
+  </array>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.navigation</string>
+</dict>
+</plist>

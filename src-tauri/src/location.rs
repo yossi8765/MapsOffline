@@ -1,4 +1,5 @@
-//! "My location" through the Windows location service (WinRT `Geolocator`). The first call asks
+//! "My location" through the system's location service (Windows below; Linux: GeoClue; macOS:
+//! Core Location). Windows: the WinRT location service (WinRT `Geolocator`). The first call asks
 //! the user with the system's own consent dialog (a regular top-level Windows window, not a
 //! browser prompt); afterwards Windows remembers the answer per app.
 
@@ -43,7 +44,17 @@ pub fn locate() -> anyhow::Result<(f64, f64, f64)> {
     Ok((r.lon, r.lat, r.accuracy_m.unwrap_or(1000.0)))
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+/// macOS: Core Location (the system asks the user the first time).
+#[cfg(target_os = "macos")]
+pub fn locate() -> anyhow::Result<(f64, f64, f64)> {
+    use std::time::Duration;
+    let c = crate::corelocation::Client::start()?;
+    // accept a fix up to 30 s old, wait at most 20 s for a new one (as on Windows)
+    let r = c.wait(Duration::from_secs(20), Duration::from_secs(30), 0.0)?;
+    Ok((r.lon, r.lat, r.accuracy_m.unwrap_or(1000.0)))
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn locate() -> anyhow::Result<(f64, f64, f64)> {
     anyhow::bail!("LOCATION_UNAVAILABLE")
 }
