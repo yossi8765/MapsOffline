@@ -287,7 +287,7 @@ export function DataPanel() {
               void checkUpdates(true);
             }}
           >
-            <Icon as={RefreshCw} size={14} className={clsx((updating || checking) && "animate-spin")} />
+            <Icon as={RefreshCw} size={14} className={clsx(checking && "animate-spin")} />
             {checking ? t("checking") : t("checkUpdates")}
           </button>
         </div>

@@ -6,5 +6,7 @@ export default defineConfig({
   test: {
     include: ["src/**/*.test.{ts,tsx}"],
     environment: "node",
+    // without this a style sheet is empty in tests, also with ?raw (animations.test.ts reads it)
+    css: true,
   },
 });

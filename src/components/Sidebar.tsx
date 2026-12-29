@@ -112,7 +112,8 @@ export function Sidebar() {
                 >
                   <Icon as={g.icon} size={20} />
                   <span className="text-xs leading-none font-medium">{t(g.label)}</span>
-                  {g.id === "data" && updating && <span className="absolute top-2 end-2.5 w-2 h-2 rounded-full bg-accent ring-2 ring-[var(--surface-solid)] animate-pulse" />}
+                  {/* no endless animation here: a job can stay open (or paused) for hours, and WebKitGTK redraws the window on every frame of it */}
+                  {g.id === "data" && updating && <span data-testid="updating-dot" className="absolute top-2 end-2.5 w-2 h-2 rounded-full bg-accent ring-2 ring-[var(--surface-solid)]" />}
                 </button>
               </Tip>
             );

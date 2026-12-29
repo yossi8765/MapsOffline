@@ -141,6 +141,14 @@
   color-scheme: dark;
 }
 
+/* No animation in this file runs endlessly: a download, a check that gets no answer or a track
+   recording can stay on screen for hours, and the web view redraws the window for every frame.
+   They move for about 10 s and then stand still; the sign itself stays (animations.test.ts). */
+@theme {
+  --animate-spin: spin 1s linear 10;
+  --animate-pulse: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) 5;
+}
+
 @theme inline {
   --color-bg: var(--bg);
   --color-fg: var(--fg);
@@ -818,9 +826,11 @@
     content: "";
     position: absolute;
     inset-block: 0;
+    /* where it stands once the movement is over */
+    inset-inline-start: 35%;
     width: 30%;
     background: var(--accent);
-    animation: progress-slide 1.1s var(--ease) infinite;
+    animation: progress-slide 1.1s var(--ease) 9;
   }
   @keyframes progress-slide {
     from {
@@ -1305,7 +1315,7 @@ html:root[data-scheme]:not([data-scheme="white"])[data-theme="dark"] {
   height: 10px;
   border-radius: 50%;
   background: var(--danger);
-  animation: rec-pulse 1.2s ease-in-out infinite;
+  animation: rec-pulse 1.2s ease-in-out 8;
 }
 @keyframes rec-pulse {
   50% {
@@ -1337,7 +1347,7 @@ html:root[data-scheme]:not([data-scheme="white"])[data-theme="dark"] {
   border-radius: 50%;
   border: 2px solid var(--border-strong);
   border-top-color: var(--accent);
-  animation: print-spin 0.8s linear infinite;
+  animation: print-spin 0.8s linear 12;
 }
 @keyframes print-spin {
   to {
