@@ -11,6 +11,7 @@ pub mod categories;
 pub mod hours;
 pub mod info;
 pub mod norm;
+pub mod overture;
 mod thin;
 pub mod wiki;
 
@@ -36,7 +37,8 @@ pub fn build(pbf: &Path, out: &Path, progress: ProgressFn) -> Result<()> {
     };
     let extra = datagov::fetch_all(&report);
     let syn = datagov::fetch_street_synonyms(&report);
-    builder::build_at(pbf, out, 31.5, &extra, &syn, true, progress)
+    let biz = pbf.parent().map(|dir| overture::for_build(dir, &report)).unwrap_or_default();
+    builder::build_at(pbf, out, 31.5, &extra, &biz, &syn, true, progress)
 }
 
 /// While true the app opens no connection to the Israel index (it is being replaced); bumping
@@ -76,7 +78,7 @@ pub fn replace_index(dest: &Path, tmp: &Path) -> std::io::Result<()> {
 
 /// Index of another country (`ref_lat` = middle latitude of its bbox).
 pub fn build_region(pbf: &Path, out: &Path, ref_lat: f64, progress: ProgressFn) -> Result<()> {
-    builder::build_at(pbf, out, ref_lat, &[], &[], false, progress)
+    builder::build_at(pbf, out, ref_lat, &[], &Default::default(), &[], false, progress)
 }
 
 struct PlaceMem {
@@ -2156,7 +2158,7 @@ mod tests {
         let syn = datagov::fetch_street_synonyms(&|_| {});
         writeln!(rep, "synonym groups fetched: {}", syn.len()).unwrap();
         let t = Instant::now();
-        builder::build_at(&pbf, &out, 31.5, &[], &syn, false, &|_, _, _, _| true).unwrap();
+        builder::build_at(&pbf, &out, 31.5, &[], &Default::default(), &syn, false, &|_, _, _, _| true).unwrap();
         writeln!(rep, "build: {:?}, size {} MB", t.elapsed(), std::fs::metadata(&out).unwrap().len() / 1_000_000).unwrap();
         let g = open(&out).unwrap();
         let tri_bytes: i64 = g.conn.query_row("SELECT coalesce(sum(length(block)),0) FROM streets_tri_data", [], |r| r.get(0)).unwrap_or(-1);

@@ -227,6 +227,139 @@ const LEXICON: &[(&str, &[&str])] = &[
     ("אנדרטת", &["memorial", "monument"]),
     ("יד לבנים", &["memorial", "monument"]),
     ("אטרקציה", &["attraction"]),
+    // businesses (Overture Maps, see overture.rs; OSM uses the same values where it has them)
+    ("עורך דין", &["lawyer"]),
+    ("עורכי דין", &["lawyer"]),
+    ("עורכת דין", &["lawyer"]),
+    ("משרד עורכי דין", &["lawyer"]),
+    ("נוטריון", &["lawyer"]),
+    ("תיווך", &["estate_agent"]),
+    ("מתווך", &["estate_agent"]),
+    ("משרד תיווך", &["estate_agent"]),
+    ("נדלן", &["estate_agent"]),
+    ("סוכן ביטוח", &["insurance"]),
+    ("סוכנות ביטוח", &["insurance"]),
+    ("ביטוח", &["insurance"]),
+    ("רואה חשבון", &["accountant"]),
+    ("רואי חשבון", &["accountant"]),
+    ("יועץ מס", &["accountant"]),
+    ("הנהלת חשבונות", &["accountant"]),
+    ("משכנתאות", &["financial"]),
+    ("יועץ משכנתאות", &["financial"]),
+    ("חלפן", &["financial"]),
+    ("המרת מטבע", &["financial"]),
+    ("צ'יינג'", &["financial"]),
+    ("תכשיטים", &["jewelry", "jewellery"]),
+    ("חנות תכשיטים", &["jewelry", "jewellery"]),
+    ("רהיטים", &["furniture"]),
+    ("חנות רהיטים", &["furniture"]),
+    ("מזרנים", &["furniture"]),
+    ("כלי בית", &["furniture", "houseware"]),
+    ("חומרי בניין", &["hardware", "doityourself"]),
+    ("טמבור", &["hardware", "doityourself"]),
+    ("כלי עבודה", &["hardware", "doityourself"]),
+    ("משתלה", &["garden_centre"]),
+    ("משתלת", &["garden_centre"]),
+    ("מתנות", &["gift"]),
+    ("חנות מתנות", &["gift"]),
+    ("חנות סלולר", &["mobile_phone"]),
+    ("סלולר", &["mobile_phone"]),
+    ("מעבדת סלולר", &["mobile_phone"]),
+    ("חנות מחשבים", &["computer"]),
+    ("מחשבים", &["computer"]),
+    ("מעבדת מחשבים", &["computer"]),
+    ("חנות אופניים", &["bicycle"]),
+    ("אופניים", &["bicycle"]),
+    ("חנות חיות", &["pet"]),
+    ("חנות לחיות מחמד", &["pet"]),
+    ("ציוד ספורט", &["sports"]),
+    ("ציוד טיולים", &["sports"]),
+    ("ציוד מחנאות", &["sports"]),
+    ("אטליז", &["butcher"]),
+    ("קצביה", &["butcher"]),
+    ("קצבייה", &["butcher"]),
+    ("ירקן", &["greengrocer"]),
+    ("ירקות ופירות", &["greengrocer"]),
+    ("חנות דגים", &["seafood"]),
+    ("מעדנייה", &["deli"]),
+    ("מעדניה", &["deli"]),
+    ("חנות טבע", &["health_food"]),
+    ("בית טבע", &["health_food"]),
+    ("גלידה", &["confectionery", "ice_cream"]),
+    ("גלידרייה", &["confectionery", "ice_cream"]),
+    ("גלידריה", &["confectionery", "ice_cream"]),
+    ("ממתקים", &["confectionery"]),
+    ("קייטרינג", &["catering"]),
+    ("אולם אירועים", &["events"]),
+    ("אולמות", &["events"]),
+    ("גן אירועים", &["events"]),
+    ("הפקת אירועים", &["events"]),
+    ("צלם", &["photographer"]),
+    ("צלמת", &["photographer"]),
+    ("סטודיו לצילום", &["photographer"]),
+    ("בית דפוס", &["printing"]),
+    ("שילוט", &["printing"]),
+    ("סוכנות נסיעות", &["travel_agency"]),
+    ("סוכן נסיעות", &["travel_agency"]),
+    ("נגרייה", &["carpenter"]),
+    ("נגריה", &["carpenter"]),
+    ("קבלן", &["contractor"]),
+    ("קבלן שיפוצים", &["contractor"]),
+    ("שיפוצניק", &["contractor"]),
+    ("מיזוג אוויר", &["hvac"]),
+    ("מזגנים", &["hvac"]),
+    ("טכנאי מזגנים", &["hvac"]),
+    ("אינסטלטור", &["plumber"]),
+    ("אינסטלציה", &["plumber"]),
+    ("שרברב", &["plumber"]),
+    ("חשמלאי", &["electrician"]),
+    ("מנעולן", &["locksmith"]),
+    ("אדריכל", &["architect"]),
+    ("אדריכלית", &["architect"]),
+    ("אדריכלות", &["architect"]),
+    ("עיצוב פנים", &["architect"]),
+    ("מעצבת פנים", &["architect"]),
+    ("תופרת", &["tailor"]),
+    ("תיקוני בגדים", &["tailor"]),
+    ("אופטיקה", &["optician"]),
+    ("אופטיקאי", &["optician"]),
+    ("אופטומטריסט", &["optician"]),
+    ("משקפיים", &["optician"]),
+    ("פיזיותרפיה", &["physiotherapist"]),
+    ("פיזיותרפיסט", &["physiotherapist"]),
+    ("ריפוי בעיסוק", &["physiotherapist"]),
+    ("קלינאית תקשורת", &["physiotherapist"]),
+    ("פסיכולוג", &["psychotherapist"]),
+    ("פסיכולוגית", &["psychotherapist"]),
+    ("טיפול רגשי", &["psychotherapist"]),
+    ("דיאטנית", &["nutrition"]),
+    ("תזונאית", &["nutrition"]),
+    ("רפואה משלימה", &["alternative"]),
+    ("רפואה טבעית", &["alternative"]),
+    ("דיקור", &["alternative"]),
+    ("רפלקסולוגיה", &["alternative"]),
+    ("קוסמטיקאית", &["beauty"]),
+    ("קוסמטיקה", &["beauty", "cosmetics"]),
+    ("מכון יופי", &["beauty"]),
+    ("פאות", &["wigs"]),
+    ("פאנית", &["wigs"]),
+    ("סלון פאות", &["wigs"]),
+    ("סוכנות רכב", &["car"]),
+    ("מגרש רכב", &["car"]),
+    ("חלפים", &["car_parts"]),
+    ("חלקי חילוף", &["car_parts"]),
+    ("חלפים לרכב", &["car_parts"]),
+    ("צמיגים", &["tyres"]),
+    ("פנצ'ריה", &["tyres"]),
+    ("פנצ'רייה", &["tyres"]),
+    ("פנצריה", &["tyres"]),
+    ("בית ספר לנהיגה", &["driving_school"]),
+    ("מורה נהיגה", &["driving_school"]),
+    ("חוגים", &["training", "studio"]),
+    ("שיעורים פרטיים", &["training"]),
+    ("גלריה", &["gallery"]),
+    ("עמותה", &["association"]),
+    ("עמותת", &["association"]),
 ];
 
 /// Hebrew label of a stored category value.
@@ -330,6 +463,64 @@ pub fn label(cat: &str) -> String {
         "information" => "מרכז מידע",
         "artwork" => "יצירת אמנות",
         "observatory" => "מצפה",
+        "lawyer" => "עורך דין",
+        "estate_agent" => "תיווך נדל״ן",
+        "insurance" => "סוכנות ביטוח",
+        "accountant" => "רואה חשבון",
+        "financial" => "שירותים פיננסיים",
+        "jewelry" | "jewellery" => "תכשיטים",
+        "furniture" | "houseware" => "רהיטים וכלי בית",
+        "hardware" | "doityourself" => "חומרי בניין וכלי עבודה",
+        "garden_centre" => "משתלה",
+        "gift" => "פרחים ומתנות",
+        "mobile_phone" => "חנות סלולר",
+        "computer" => "מחשבים",
+        "bicycle" => "חנות אופניים",
+        "pet" => "חיות מחמד",
+        "sports" => "ציוד ספורט וטיולים",
+        "shop" => "חנות",
+        "butcher" => "אטליז",
+        "greengrocer" => "ירקות ופירות",
+        "seafood" => "חנות דגים",
+        "deli" => "מעדנייה",
+        "alcohol" => "חנות משקאות",
+        "health_food" => "חנות טבע",
+        "winery" => "יקב",
+        "confectionery" | "ice_cream" => "גלידה וממתקים",
+        "catering" => "קייטרינג",
+        "events" => "אירועים",
+        "photographer" => "צילום",
+        "printing" => "דפוס ושילוט",
+        "travel_agency" => "סוכנות נסיעות",
+        "carpenter" => "נגר",
+        "contractor" => "קבלן / שיפוצים",
+        "hvac" => "מיזוג אוויר",
+        "plumber" => "אינסטלטור",
+        "electrician" => "חשמלאי",
+        "locksmith" => "מנעולן",
+        "architect" => "אדריכלות ועיצוב פנים",
+        "tailor" => "תפירה ותיקונים",
+        "home_service" => "שירותים לבית",
+        "optician" => "אופטיקה",
+        "physiotherapist" => "פיזיותרפיה ושיקום",
+        "psychotherapist" => "טיפול וייעוץ",
+        "nutrition" => "תזונה",
+        "alternative" => "רפואה משלימה",
+        "beauty" => "מכון יופי",
+        "wigs" => "פאות",
+        "cosmetics" | "perfumery" => "קוסמטיקה ובישום",
+        "car" => "סוכנות רכב",
+        "car_parts" => "חלפים לרכב",
+        "tyres" => "צמיגים",
+        "driving_school" => "בית ספר לנהיגה",
+        "training" => "לימודים וחוגים",
+        "studio" => "סטודיו",
+        "gallery" => "גלריה",
+        "leisure" => "בילוי ופנאי",
+        "association" => "עמותה / ארגון",
+        "industrial" => "תעשייה",
+        "farm" => "חקלאות",
+        "business" => "עסק",
         other => other,
     }
     .to_string()
@@ -348,6 +539,47 @@ const NOT_SYNAGOGUE: &[&str] = &[
     "cathedral", "basilica", "chapel", "convent",
 ];
 
+/// Parts of a synagogue's name that mark a stream other than the Orthodox one (only Orthodox
+/// synagogues are listed).
+const OTHER_STREAM: &[&str] = &[
+    "רפורמי", "קונסרבטיב", "יהדות מתקדמת", "התנועה המסורתית", "משיחיים", "משיחית", "שוויוני", "karaite", "masorti", "messianic", "reconstructionist", "egalitarian",
+];
+/// Whole Hebrew words ("מקראי קודש" is not Karaite).
+const KARAITE_WORDS: &[&str] = &["קראי", "קראים", "קראית", "קראיים", "הקראי", "הקראים", "הקראית", "לקראים"];
+/// Whole words that say it only in a synagogue's name (a "Reform Pilates" studio is not Reform).
+const OTHER_STREAM_WORDS: &[&str] = &["reform", "conservative", "progressive", "liberal"];
+
+/// Names of churches and mosques under any category (stricter than [`NOT_SYNAGOGUE`]: "دير" is
+/// in village names, "convent" in "convention").
+const CHURCH_MOSQUE: &[&str] =
+    &["כנסיי", "כנסית", "כנסיה", "מסגד", "מנזר", "קתדרל", "בזיליק", "مسجد", "كنيسة", "church", "mosque", "monastery", "cathedral", "basilica"];
+
+fn words(lower: &str) -> impl Iterator<Item = &str> {
+    lower.split(|c: char| !c.is_alphanumeric())
+}
+
+/// Does a synagogue's name say Reform, Conservative, Karaite and the like?
+pub fn other_stream(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    OTHER_STREAM.iter().any(|w| lower.contains(w)) || words(&lower).any(|w| OTHER_STREAM_WORDS.contains(&w) || KARAITE_WORDS.contains(&w))
+}
+
+/// A point of any category whose name is a church's, a mosque's or another stream's.
+pub fn named_hidden(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    CHURCH_MOSQUE.iter().any(|w| lower.contains(w)) || OTHER_STREAM.iter().any(|w| lower.contains(w)) || words(&lower).any(|w| KARAITE_WORDS.contains(&w))
+}
+
+/// OSM `denomination=*` values of the streams that are not listed.
+pub fn other_denomination(denomination: &str) -> bool {
+    denomination.split(';').any(|d| {
+        matches!(
+            d.trim().to_ascii_lowercase().as_str(),
+            "reform" | "conservative" | "karaite" | "progressive" | "liberal" | "masorti" | "reconstructionist" | "messianic" | "messianic_jewish" | "humanistic" | "renewal" | "egalitarian"
+        )
+    })
+}
+
 /// The category to use for a stored POI: churches and mosques become [`HIDDEN`] (never listed,
 /// drawn or found); a place of worship without a religion tag whose name is Hebrew and is not a
 /// church or mosque is a synagogue (OSM often omits `religion=jewish`, which left such
@@ -356,6 +588,10 @@ const NOT_SYNAGOGUE: &[&str] = &[
 pub fn normalize(cat: &str, name: &str) -> Option<&'static str> {
     match cat {
         "place_of_worship:christian" | "place_of_worship:muslim" => Some(HIDDEN),
+        "place_of_worship:jewish" if other_stream(name) => Some(HIDDEN),
+        "place_of_worship" if other_stream(name) => Some(HIDDEN),
+        // a church or a mosque filed as a sight, a ruin, a hostel …; a business of another stream
+        c if !c.starts_with("place_of_worship") && named_hidden(name) => Some(HIDDEN),
         "place_of_worship" => {
             let lower = name.to_lowercase();
             if NOT_SYNAGOGUE.iter().any(|w| lower.contains(w)) {
@@ -363,7 +599,8 @@ pub fn normalize(cat: &str, name: &str) -> Option<&'static str> {
             } else if name.chars().any(|c| ('\u{05d0}'..='\u{05ea}').contains(&c)) && !name.chars().any(|c| ('\u{0600}'..='\u{06ff}').contains(&c)) {
                 Some("place_of_worship:jewish")
             } else {
-                None
+                // no religion tag and no Hebrew name: some other religion's
+                Some(HIDDEN)
             }
         }
         _ => None,
@@ -506,9 +743,26 @@ mod tests {
         assert_eq!(normalize("place_of_worship", "כנסיית הבשורה"), Some(HIDDEN));
         assert_eq!(normalize("place_of_worship", "مسجد الجزار"), Some(HIDDEN));
         assert_eq!(normalize("place_of_worship", "St. George Church"), Some(HIDDEN));
-        assert_eq!(normalize("place_of_worship", "مقام النبي شعيب"), None);
+        assert_eq!(normalize("place_of_worship", "مقام النبي شعيب"), Some(HIDDEN));
         assert_eq!(normalize("place_of_worship:jewish", "חב\"ד"), None);
         assert_eq!(normalize("fuel", "פז"), None);
+        // only Orthodox synagogues
+        assert_eq!(normalize("place_of_worship:jewish", "בית כנסת רפורמי כל הנשמה"), Some(HIDDEN));
+        assert_eq!(normalize("place_of_worship:jewish", "בית הכנסת הקראי"), Some(HIDDEN));
+        assert_eq!(normalize("place_of_worship", "קהילה קונסרבטיבית"), Some(HIDDEN));
+        assert_eq!(normalize("place_of_worship:jewish", "Reform Synagogue"), Some(HIDDEN));
+        assert_eq!(normalize("place_of_worship:jewish", "בית כנסת מקראי קודש"), None);
+        assert_eq!(normalize("place_of_worship:jewish", "בית כנסת מסורתי אוהל יצחק"), None);
+        assert!(other_denomination("reform") && other_denomination("Karaite") && !other_denomination("orthodox") && !other_denomination(""));
+        assert!(!other_stream("Reformer Pilates"));
+        // under any category
+        assert_eq!(normalize("attraction", "כנסיית הקבר"), Some(HIDDEN));
+        assert_eq!(normalize("ruins", "מסגד זרנוגה"), Some(HIDDEN));
+        assert_eq!(normalize("events", "פלונית - רבה רפורמית"), Some(HIDDEN));
+        assert_eq!(normalize("fitness_centre", "Reform Pilates"), None);
+        assert_eq!(normalize("studio", "רפורמר פילאטיס"), None);
+        assert_eq!(normalize("restaurant", "מסעדה מקראית"), None);
+        assert_eq!(normalize("conference_centre", "Convention Center"), None);
         assert!(detect(&t("מסגד")).is_none() || !detect(&t("מסגד")).unwrap().cats.iter().any(|c| c.contains("muslim")));
     }
 

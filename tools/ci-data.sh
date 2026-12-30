@@ -71,6 +71,22 @@ if [ "${GITHUB_ACTIONS:-}" = "true" ] && [ "$GTFS_OK" = 0 ]; then
     || echo "::warning::no mirrored timetable either"
 fi
 
+# Businesses of Overture Maps (tools/overture-places.py, ~5 min: only Israel's row groups of the
+# newest release are read; the geocoder merges them, src-tauri/src/geocode/overture.rs). When
+# pip or Overture's mirror is unreachable the data tool takes last week's copy from the
+# published release; without either the index simply has no such businesses.
+OV="$D/downloads/overture-places.jsonl.gz"
+if python3 -m venv "$ROOT/ci-venv" && "$ROOT/ci-venv/bin/pip" install -q pyarrow fsspec aiohttp; then
+  if "$ROOT/ci-venv/bin/python" tools/overture-places.py "$OV.new"; then
+    mv "$OV.new" "$OV"
+  else
+    echo "::warning::Overture places not fetched; using the published copy"
+    rm -f "$OV.new"
+  fi
+else
+  echo "::warning::no Python environment for the Overture places; using the published copy"
+fi
+
 echo '{"satelliteSource":"sentinel","satelliteQuality":"low","usePrebuiltData":false}' > "$D/settings.json"
 
 echo "== building the components"
@@ -154,6 +170,8 @@ if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
   for f in "$OUT"/*.delta "$OUT/deltas.json"; do [ -f "$f" ] && files+=("$f"); done
   [ -f "$OUT/all/$ALL_FILE" ] && files+=("$OUT/all/$ALL_FILE")
   [ -f "$OUT/israel.map" ] && files+=("$OUT/israel.map")
+  # the Overture extract the search index was built with (a build on a user's machine reads it)
+  [ -f "$OV" ] && files+=("$OV")
   [ -f "$OUT/all/$A44" ] && files+=("$OUT/all/$A44")
   gh release create "$REL" --title "mapsdata $VERSION" --prerelease --latest=false \
     --notes "נתונים מוכנים מהבנייה השבועית ($VERSION). התוכנה מורידה אותם בעצמה; $ALL_FILE = כל הנתונים בקובץ אחד, להעברה למחשב בלי אינטרנט; $A44 = כל הנתונים של האפליקציה לאנדרואיד 4.4 בקובץ אחד, להעברה לטלפון בלי אינטרנט." \

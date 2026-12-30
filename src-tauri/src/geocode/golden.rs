@@ -21,7 +21,7 @@ fn index() -> std::path::PathBuf {
         let root = crate::paths::DataPaths::default_root();
         let pbf = root.join("downloads").join("israel-and-palestine-latest.osm.pbf");
         let t = Instant::now();
-        builder::build_at(&pbf, &out, 31.5, &[], &[], false, &|_, _, _, _| true).unwrap();
+        builder::build_at(&pbf, &out, 31.5, &[], &Default::default(), &[], false, &|_, _, _, _| true).unwrap();
         println!("built {} in {:?}", out.display(), t.elapsed());
     }
     out
@@ -83,7 +83,6 @@ fn golden_queries() {
         ("ברזייה", TLV, Want::Any(GeoKind::Poi)),
         ("שירותים ציבוריים", TLV, Want::Any(GeoKind::Poi)),
         ("מעיין", JLM, Want::Any(GeoKind::Poi)),
-        ("מסגד", JLM, Want::Any(GeoKind::Poi)),
         ("תצפית", JLM, Want::Any(GeoKind::Poi)),
         ("רמי לוי", JLM, Want::Any(GeoKind::Poi)),
     ];

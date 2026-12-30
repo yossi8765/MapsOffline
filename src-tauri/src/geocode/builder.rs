@@ -11,7 +11,7 @@ use rusqlite::{params, Connection};
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 
 use super::info::{charging_line, first_value, phone_key, PoiInfo};
-use super::norm::{canon, housenumber_key, index_tokens, spell_fold, tri_key};
+use super::norm::{canon, canon_tokens, housenumber_key, index_tokens, spell_fold, tokens, tri_key};
 use crate::types::{ProgressFn, ProgressPhase};
 
 pub const SCHEMA_VERSION: &str = "3";
@@ -30,7 +30,9 @@ pub const SCHEMA_VERSION: &str = "3";
 /// 7 = no churches / mosques, untagged Hebrew-named places of worship as synagogues,
 /// enforcement cameras (`speed_camera`, `red_light_camera`) and cellular antennas
 /// (`antenna:active`, `antenna:planned`, data.gov.il).
-pub const BUILD_REV: u32 = 7;
+/// 8 = businesses of Overture Maps (`overture.rs`: lawyers, clinics, shops, tradesmen … with
+/// phone and address; `meta.overture` = the release).
+pub const BUILD_REV: u32 = 8;
 thread_local! {
     /// cos(reference latitude) for the flat-earth distances of one build (the build runs on one
     /// thread; countries are built concurrently on different threads). Israel: cos(31.5°).
@@ -182,6 +184,7 @@ fn classify<'a>(tags: impl Iterator<Item = (&'a str, &'a str)>) -> Option<Roles>
     let (mut name, mut name_he, mut name_en, mut name_ar) = ("", "", "", "");
     let (mut place, mut highway, mut hn, mut street, mut addr_place, mut city) = ("", "", "", "", "", "");
     let mut religion = "";
+    let mut denomination = "";
     let mut enforcement = "";
     let mut road_ref = "";
     let mut hours = "";
@@ -206,6 +209,7 @@ fn classify<'a>(tags: impl Iterator<Item = (&'a str, &'a str)>) -> Option<Roles>
             "addr:place" => addr_place = v,
             "addr:city" => city = v,
             "religion" => religion = v,
+            "denomination" => denomination = v,
             "enforcement" => enforcement = v,
             "opening_hours" => hours = v,
             "diet:kosher" | "kosher" => kosher = matches!(v, "yes" | "only"),
@@ -237,6 +241,8 @@ fn classify<'a>(tags: impl Iterator<Item = (&'a str, &'a str)>) -> Option<Roles>
     // point of interest: named, or of a kind that is useful without a name
     let mut poi = None;
     let mut poi_val = String::new();
+    // a church or a mosque under any tag (sight, ruin, hostel …), in any of its names
+    let hidden_name = [name, name_he, name_en, name_ar].iter().any(|n| super::categories::named_hidden(n));
     for i in 0..POI_KEYS.len() {
         if pc[i].is_empty() || !poi_ok(i, pc[i]) {
             continue;
@@ -244,6 +250,13 @@ fn classify<'a>(tags: impl Iterator<Item = (&'a str, &'a str)>) -> Option<Roles>
         let mut val = pc[i].to_string();
         if val == "place_of_worship" && matches!(religion, "jewish" | "muslim" | "christian") {
             val = format!("place_of_worship:{religion}");
+        }
+        // only Orthodox synagogues are listed: no other stream, no other religion
+        if val.starts_with("place_of_worship") && (super::categories::other_denomination(denomination) || !(religion.is_empty() || religion == "jewish")) {
+            continue;
+        }
+        if hidden_name {
+            continue;
         }
         // churches and mosques are left out; untagged synagogues get their religion
         match super::categories::normalize(&val, primary) {
@@ -280,7 +293,7 @@ fn classify<'a>(tags: impl Iterator<Item = (&'a str, &'a str)>) -> Option<Roles>
     }
     let mut place = if primary.is_empty() { None } else { place_kind(place).map(|k| (k, pop)) };
     // named tourist attractions are also searchable as places (they stay map POIs too)
-    if place.is_none() && !primary.is_empty() && pc[2] == "attraction" {
+    if place.is_none() && !primary.is_empty() && pc[2] == "attraction" && !hidden_name {
         place = Some(("landmark", 0));
     }
     // a named pedestrian area is a square ("כיכר רבין" is mapped this way, not as place=square)
@@ -816,6 +829,16 @@ fn syn_key(s: &str) -> String {
     canon(s).split(' ').filter(|t| !t.is_empty()).map(spell_fold).collect::<Vec<_>>().join(" ")
 }
 
+/// Are two names (canonical tokens) one business? Equal, or one inside the other when the
+/// shorter says enough ("ארומה" in "ארומה תל אביב", not "סופר" in "סופר פארם").
+fn same_name(a: &[String], b: &[String]) -> bool {
+    let (s, l) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    if s.is_empty() || !s.iter().all(|t| l.contains(t)) {
+        return false;
+    }
+    s.len() == l.len() || s.len() >= 2 || s[0].chars().count() >= 5
+}
+
 fn name_of(n: &Names) -> String {
     n.primary().to_string()
 }
@@ -921,6 +944,7 @@ pub fn build_at(
     out: &Path,
     ref_lat: f64,
     extra: &[super::datagov::ExtPoi],
+    biz: &super::overture::Loaded,
     syn: &[super::datagov::SynGroup],
     fetch_wiki: bool,
     progress: ProgressFn,
@@ -1382,6 +1406,7 @@ pub fn build_at(
 
     // pois
     let mut n_pois = 0u64;
+    let mut n_biz = 0usize;
     {
         struct PoiFinal {
             names: Names,
@@ -1393,6 +1418,8 @@ pub fn build_at(
             city: Option<usize>,
             info: PoiInfo,
             alt: String,
+            /// a business page (Overture): shown on the map after everything else around it
+            low: bool,
         }
         let mut list: Vec<PoiFinal> = Vec::new();
         let mut seen: FxHashSet<u64> = FxHashSet::default();
@@ -1416,6 +1443,7 @@ pub fn build_at(
                 city: cities.at(lon, lat),
                 info: pr.info.clone(),
                 alt: pr.alt.clone(),
+                low: false,
             });
         }
         // open-data points: skip those OSM already has (same category, neighbouring ~100 m cell)
@@ -1430,6 +1458,9 @@ pub fn build_at(
         let mut ext_seen: FxHashSet<(u32, String, i64, i64)> = FxHashSet::default();
         let (mut n_extra, mut n_enriched) = (0usize, 0usize);
         for e in extra {
+            if super::categories::named_hidden(&e.name) {
+                continue;
+            }
             let cat = st.strs.id(e.cat);
             let (x, y) = cell(e.lon, e.lat);
             if !ext_seen.insert((cat, canon(&e.name), x, y)) {
@@ -1469,7 +1500,7 @@ pub fn build_at(
             if let Some(k) = info.phone.as_deref().and_then(phone_key) {
                 alt.push(k);
             }
-            list.push(PoiFinal { names, cat, hours: None, kosher: false, lon: e.lon, lat: e.lat, city: cities.at(e.lon, e.lat), info, alt: alt.join(" ") });
+            list.push(PoiFinal { names, cat, hours: None, kosher: false, lon: e.lon, lat: e.lat, city: cities.at(e.lon, e.lat), info, alt: alt.join(" "), low: false });
             n_extra += 1;
         }
         if n_enriched > 0 {
@@ -1477,6 +1508,68 @@ pub fn build_at(
         }
         if !extra.is_empty() {
             log::info!("geocode: {n_extra} of {} open-data points added (the rest are in OSM)", extra.len());
+        }
+        // Businesses of Overture Maps (overture.rs), most certain first. OSM and the registers
+        // win: a point of the same name or phone within ~150 m is the same business and only
+        // gets the details it lacks; several pages of one business collapse into the first.
+        if !biz.places.is_empty() {
+            let name_key = |s: &str| canon_tokens(&tokens(s));
+            let mut keys: Vec<Vec<Vec<String>>> = Vec::with_capacity(list.len() + biz.places.len());
+            let mut phones: Vec<Option<String>> = Vec::with_capacity(list.len() + biz.places.len());
+            let mut cells: FxHashMap<(i64, i64), Vec<usize>> = FxHashMap::default();
+            for (i, f) in list.iter().enumerate() {
+                // antennas and cameras carry an operator's name; they are no business
+                let cat = &st.strs.vec[f.cat as usize];
+                let own = cat.starts_with("antenna") || cat.ends_with("_camera");
+                keys.push(if own { Vec::new() } else { f.names.all().iter().map(|n| name_key(n)).filter(|k| !k.is_empty()).collect() });
+                phones.push(if own { None } else { f.info.phone.as_deref().and_then(phone_key) });
+                if !own {
+                    cells.entry(cell(f.lon, f.lat)).or_default().push(i);
+                }
+            }
+            let n_before = list.len();
+            let mut n_enriched = 0usize;
+            for b in &biz.places {
+                let key = name_key(&b.name);
+                let phone = b.info.phone.as_deref().and_then(phone_key);
+                let (x, y) = cell(b.lon, b.lat);
+                let twin = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (dx, dy))).find_map(|(dx, dy)| {
+                    cells.get(&(x + dx, y + dy))?.iter().copied().find(|&i| (phone.is_some() && phones[i] == phone) || keys[i].iter().any(|k| same_name(k, &key)))
+                });
+                if let Some(i) = twin {
+                    if i < n_before {
+                        let before = list[i].info.clone();
+                        list[i].info.fill_from(&b.info);
+                        if list[i].info != before {
+                            n_enriched += 1;
+                            if phones[i].is_none() {
+                                if let Some(k) = &phone {
+                                    list[i].alt.push(' ');
+                                    list[i].alt.push_str(k);
+                                }
+                                phones[i] = phone;
+                            }
+                        }
+                    }
+                    continue;
+                }
+                let mut names = Names::default();
+                if b.name.chars().any(|c| ('\u{05d0}'..='\u{05ea}').contains(&c)) {
+                    names.he = b.name.clone();
+                } else if has_arabic(&b.name) {
+                    names.ar = b.name.clone();
+                } else {
+                    names.en = b.name.clone();
+                }
+                let alt: Vec<&str> = [b.info.brand.as_deref(), phone.as_deref()].into_iter().flatten().collect();
+                let cat = st.strs.id(b.cat);
+                cells.entry((x, y)).or_default().push(list.len());
+                list.push(PoiFinal { names, cat, hours: None, kosher: false, lon: b.lon, lat: b.lat, city: cities.at(b.lon, b.lat), info: b.info.clone(), alt: alt.join(" "), low: true });
+                keys.push(vec![key]);
+                phones.push(phone);
+                n_biz += 1;
+            }
+            log::info!("geocode: Overture {}: {n_biz} businesses added, {n_enriched} existing points completed, {} already listed", biz.release, biz.places.len() - n_biz);
         }
         list.sort_by_key(|p| std::cmp::Reverse(city_pop(p.city)));
         // lowest zoom at which each POI shows on the map layer (see thin.rs)
@@ -1486,7 +1579,7 @@ pub fn build_at(
             .map(|f| super::thin::ThinPt {
                 lon: f.lon,
                 lat: f.lat,
-                importance: super::thin::importance(&st.strs.vec[f.cat as usize], !f.names.primary().is_empty(), city_pop(f.city)),
+                importance: super::thin::importance(&st.strs.vec[f.cat as usize], !f.names.primary().is_empty(), city_pop(f.city)) - if f.low { 8.0 } else { 0.0 },
             })
             .collect();
         let minzoom = super::thin::minzooms(&thin_pts);
@@ -1556,6 +1649,9 @@ pub fn build_at(
             n_wiki.to_string()
         ],
     )?;
+    if !biz.release.is_empty() {
+        tx.execute("INSERT INTO meta(key,value) VALUES ('overture',?1),('overture_pois',?2)", params![biz.release, n_biz.to_string()])?;
+    }
     tx.commit()?;
     conn.execute_batch(
         "CREATE INDEX idx_addr_street ON addresses(street_key, hn_key);
@@ -1593,7 +1689,7 @@ mod real_data {
         let out = std::env::temp_dir().join("mo-geocode-test.sqlite");
         let syn = crate::geocode::datagov::fetch_street_synonyms(&|m| println!("{m}"));
         let t0 = std::time::Instant::now();
-        super::build_at(&pbf, &out, 31.5, &[], &syn, false, &|_, _, _, _| true).unwrap();
+        super::build_at(&pbf, &out, 31.5, &[], &Default::default(), &syn, false, &|_, _, _, _| true).unwrap();
         println!("built in {:?}, {} MB", t0.elapsed(), std::fs::metadata(&out).unwrap().len() / 1_000_000);
         let g = crate::geocode::open(&out).unwrap();
         for q in ["כביש 6", "כביש 443", "דרך 1", "כביש 90", "הרצל 12 תל אביב", "עמק חפר", "מועצה אזורית עמק חפר", "מטה יהודה", "גזר", "מגידו", "Emek Hefer"] {
