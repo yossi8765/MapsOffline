@@ -1535,8 +1535,10 @@ impl Geocoder {
                 return Ok(similar);
             }
         }
-        if cands.is_empty() {
-            fuzzy = true;
+        // a handful of exact hits may hide the name that was meant ("אזריאלי", a small business,
+        // for "עזריאלי"): the spelling variants are read as well and scored as typo matches
+        let mut near_cands: Vec<Cand> = Vec::new();
+        if cands.len() <= 3 {
             let groups: Vec<String> = qt
                 .iter()
                 .map(|t| {
@@ -1545,7 +1547,13 @@ impl Geocoder {
                     format!("({})", alts.join(" OR "))
                 })
                 .collect();
-            cands = self.fetch_cands(&groups.join(" AND "), [150, 500, 500])?;
+            let more = self.fetch_cands(&groups.join(" AND "), [150, 500, 500])?;
+            if cands.is_empty() {
+                fuzzy = true;
+                cands = more;
+            } else if cat.is_none() {
+                near_cands = more.into_iter().filter(|m| !cands.iter().any(|c| c.kind == m.kind && c.id == m.id)).collect();
+            }
         }
         let short = qt.len() <= 2;
         let mut scored: Vec<(f64, Cand)> = Vec::with_capacity(cands.len() + cat_cands.len());
@@ -1554,6 +1562,7 @@ impl Geocoder {
         let pool = cands
             .into_iter()
             .map(|c| (c, &qcanon, 0.0, fuzzy))
+            .chain(near_cands.into_iter().map(|c| (c, &qcanon, 0.0, true)))
             .chain(cat_cands.into_iter().map(|c| (c, &rest_canon, 8.0, false)));
         for (c, qcanon, bonus, fuzzy) in pool {
             let nts: Vec<Vec<String>> = c
