@@ -399,7 +399,11 @@ fn refine(cat: &'static str, name: &str) -> &'static str {
     if has(&["שיניים", "dental", "dentist"]) {
         return "dentist";
     }
-    if has(&["פאות", "פאה ", "פאנית"]) {
+    // whole words: "מרפאה" / "מרפאות" (a clinic) contain "פאה" / "פאות"
+    if n.split(|c: char| !c.is_alphanumeric()).any(|w| {
+        let w = w.strip_prefix('ה').or_else(|| w.strip_prefix('ל')).or_else(|| w.strip_prefix('ו')).unwrap_or(w);
+        matches!(w, "פאה" | "פאות" | "פאנית" | "פאניות" | "wig" | "wigs" | "sheitel" | "sheitels")
+    }) {
         return "wigs";
     }
     // the rest only replaces a category that says nothing
@@ -650,6 +654,9 @@ mod tests {
         assert_eq!(refine("shop", "פאות בתיה"), "wigs");
         assert_eq!(refine("doctors", "Dr. Mike Frenkin Dental Clinic"), "dentist");
         assert_eq!(refine("association", "בית כנסת קרית גנים ראשון לציון"), "place_of_worship:jewish");
+        assert_eq!(refine("doctors", "מרפאה וטרינרית לוטוס"), "doctors");
+        assert_eq!(refine("business", "מרפאות חוץ"), "business");
+        assert_eq!(refine("shop", "סלון הפאות של רחל"), "wigs");
         assert_eq!(refine("business", "שלום כהן, משרד עורכי דין"), "lawyer");
         assert_eq!(refine("shop", "קצב בן קצב"), "shop");
         // a precise category stays
